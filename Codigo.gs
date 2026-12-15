@@ -53,23 +53,105 @@ function gerarNomeSeguro(anexoCodigo, nomeCompleto, cpf) {
   return 'IFTM2027_Anexo' + anexoLimpo + '_' + primeiroNome + '_' + sufixoCpf + '.pdf';
 }
 
-/**
- * Formata data YYYY-MM-DD para DD de mês de AAAA
- */
-function formatarDataExtenso(dataIso) {
-  var meses = [
-    'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
-    'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'
-  ];
-  if (!dataIso || dataIso.indexOf('-') === -1) {
-    return '______ de __________________ de 2027';
+// Usar a mesma grafia na tela e no PDF, inclusive para palavras com acentos e hífens.
+function padronizarPalavras_(texto, localidade = false) {
+  const resultado = texto.normalize('NFC').toLowerCase()
+    .replace(/\p{L}[\p{L}\p{M}]*/gu, palavra => palavra[0].toUpperCase() + palavra.slice(1))
+    .replace(/\bIftm\b/g, 'IFTM');
+  if (!localidade) return resultado;
+  return resultado.replace(/([\s/,(\-])(ac|al|ap|am|ba|ce|df|es|go|ma|mt|ms|mg|pa|pb|pr|pe|pi|rj|rn|rs|ro|rr|sc|sp|se|to)(?=\s*$|[,;)])/gi,
+      trecho => trecho.toUpperCase());
+}
+
+function periodoValido_(inicio, fim) {
+  const formato = /^(0[1-9]|1[0-2])\/[1-9]\d{3}$/;
+  const anoMes = valor => valor.slice(3) + valor.slice(0, 2);
+  return formato.test(inicio) && formato.test(fim) && anoMes(inicio) <= anoMes(fim);
+}
+
+function telefoneValido_(valor) {
+  return /^(?:\(\d{2}\)|\d{2})\s?\d{4,5}-?\d{4}$/.test(valor);
+}
+
+function formatarDataNumerica_(dataIso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dataIso)) throw new Error('Data da declaração inválida.');
+  const data = new Date(dataIso + 'T00:00:00Z');
+  if (isNaN(data.getTime()) || data.toISOString().slice(0, 10) !== dataIso) {
+    throw new Error('Data da declaração inválida.');
   }
-  var partes = dataIso.split('-');
-  var ano = partes[0];
-  var mesIdx = parseInt(partes[1], 10) - 1;
-  var dia = partes[2];
-  var nomeMes = (mesIdx >= 0 && mesIdx < 12) ? meses[mesIdx] : '__________';
-  return dia + ' de ' + nomeMes + ' de ' + ano;
+  return dataIso.split('-').reverse().join('/');
+}
+
+// A interface envia valores monetários como números, sem os separadores de milhar.
+function validarRendimento_(valor) {
+  if (typeof valor !== 'number' || !/^\d+(\.\d{1,2})?$/.test(String(valor)) ||
+      !Number.isSafeInteger(Math.round(valor * 100))) {
+    throw new Error('Informe a renda em números, com até 2 casas decimais.');
+  }
+  return valor;
+}
+
+function normalizarDados_(dados, anexo, nivel) {
+  const d = Object.assign({}, dados);
+  const texto = (valor, localidade) => padronizarPalavras_(String(valor || '').trim().replace(/\s+/g, ' '), localidade);
+  // Não alterar o relato, os e-mails nem os valores fixos das opções do edital.
+  for (const campo of [
+    'nome', 'nomeResponsavel', 'nomeEscola', 'enderecoEscola', 'cidade',
+    'nomeDeclarante', 'nomeCandidato', 'parentesco', 'atividade', 'outraSituacao',
+    'povoEtnia', 'comunidade', 'municipioComunidade', 'cabecalhoComunidade',
+    'liderNome', 'liderEndereco', 'nomeQuilombo', 'municipioQuilombo', 'cabecalhoQuilombo'
+  ]) {
+    if (d[campo]) d[campo] = texto(d[campo], /cidade|municipio|endereco/i.test(campo));
+  }
+  const conferirCpf = cpf => {
+    if (!/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(cpf)) {
+      throw new Error('Informe o CPF com 11 dígitos.');
+    }
+  };
+  for (const campo of ['cpf', 'cpfResponsavel', 'cpfCandidato', 'cpfDeclarante', 'liderCpf']) {
+    if (d[campo]) conferirCpf(d[campo]);
+  }
+  if (anexo === 'VIIA') {
+    d.ufQuilombo = String(d.ufQuilombo || '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(d.ufQuilombo)) throw new Error('Informe a UF com 2 letras.');
+    if (d.liderTelefone && !telefoneValido_(d.liderTelefone)) throw new Error('Informe o telefone com DDD.');
+    d.contatoLider = [d.liderTelefone, d.liderEmail].filter(Boolean).join(' / ');
+    if (!d.contatoLider) throw new Error('Informe o contato da liderança.');
+  }
+
+  if (anexo === 'II') {
+    if (!Array.isArray(d.membros) || !d.membros.length) throw new Error('Informe os moradores da casa.');
+    d.membros = d.membros.map((m, i) => {
+      if (!/^\d{1,3}$/.test(String(m.idade)) || Number(m.idade) > 120) {
+        throw new Error('Informe a idade em anos completos, de 0 a 120.');
+      }
+      return {
+        nome: texto(m.nome), idade: Number(m.idade),
+        parentesco: i === 0 ? 'Candidato(a)' : texto(m.parentesco),
+        ocupacao: texto(m.ocupacao), rendimento: validarRendimento_(m.rendimento)
+      };
+    });
+    d.outrosRendimentos = validarRendimento_(d.outrosRendimentos ?? 0);
+  }
+  if ((anexo === 'IV' || anexo === 'V') && !periodoValido_(d.periodoInicio, d.periodoFim)) {
+    throw new Error('Informe o período em ordem cronológica no formato MM/AAAA.');
+  }
+  if (anexo === 'IV' && validarRendimento_(d.rendimentoMedio) === 0) {
+    throw new Error('O rendimento médio mensal deve ser maior que zero.');
+  }
+  if (anexo === 'VII') {
+    if (nivel === 'TECNICO') {
+      if (!Array.isArray(d.liderancas) || d.liderancas.length !== 3) throw new Error('Informe as 3 lideranças.');
+      d.liderancas = d.liderancas.map(l => {
+        conferirCpf(l.cpf);
+        if (!telefoneValido_(l.telefone)) throw new Error('Informe o telefone com DDD.');
+        return Object.assign({}, l, { nome: texto(l.nome), endereco: texto(l.endereco, true) });
+      });
+    } else if (!telefoneValido_(d.liderTelefone)) {
+      throw new Error('Informe o telefone com DDD.');
+    }
+  }
+  return d;
 }
 
 /**
@@ -81,7 +163,7 @@ function formatarMoeda(valor) {
 }
 
 /**
- * Gera o PDF oficial timbrado em memória (sem salvar no Drive, em conformidade com a LGPD)
+ * Gera o PDF timbrado em memória (sem salvar no Drive, em conformidade com a LGPD)
  * e retorna Base64 + nome seguro para download direto no celular/computador do candidato.
  */
 function gerarPdfAnexo(payload) {
@@ -92,7 +174,7 @@ function gerarPdfAnexo(payload) {
 
     var nivel = payload.nivel; // 'TECNICO' ou 'GRADUACAO'
     var anexo = payload.anexo; // 'I', 'II', 'IV', 'V', 'VI', 'VII', 'VIIA', 'VIII'
-    var d = payload.dados || {};
+    var d = normalizarDados_(payload.dados, anexo, nivel);
 
     var isTecnico = (nivel === 'TECNICO');
     var etapaEnsino = isTecnico ? 'Ensino Fundamental' : 'Ensino Médio';
@@ -100,12 +182,12 @@ function gerarPdfAnexo(payload) {
       ? 'Processo Seletivo dos Cursos Técnicos Integrados 2027/1 (Edital nº 015/2026)'
       : 'Processo Seletivo dos Cursos de Graduação 2027/1 (Edital nº 014/2026)';
 
-    var dataFormatada = formatarDataExtenso(d.dataAssinatura);
+    var dataFormatada = formatarDataNumerica_(d.dataAssinatura);
     var localDataLinha = esc(d.cidade || '________________________') + ', ' + dataFormatada + '.';
 
-    // Cabeçalho oficial institucional IFTM (sem imagens externas que possam falhar offline no conversor)
-    var cabecalhoOficial =
-      '<div class="header-oficial">' +
+    // Cabeçalho institucional IFTM (sem imagens externas que possam falhar offline no conversor)
+    var cabecalhoInstitucional =
+      '<div class="header-iftm">' +
         '<div class="rep">MINISTÉRIO DA EDUCAÇÃO</div>' +
         '<div class="sec">SECRETARIA DE EDUCAÇÃO PROFISSIONAL E TECNOLÓGICA</div>' +
         '<div class="inst">INSTITUTO FEDERAL DE EDUCAÇÃO, CIÊNCIA E TECNOLOGIA DO TRIÂNGULO MINEIRO</div>' +
@@ -183,7 +265,7 @@ function gerarPdfAnexo(payload) {
       }
 
       corpoHtml =
-        cabecalhoOficial +
+        cabecalhoInstitucional +
         '<div class="titulo-anexo">ANEXO II<br/>DECLARAÇÃO SOCIOECONÔMICA</div>' +
         '<div class="subtitulo-anexo">(Para matrícula de candidatos(as) dos grupos LB — Renda Familiar Bruta Mensal Per Capita &le; 1,0 Salário Mínimo)</div>' +
         '<p class="texto-corrido">' +
@@ -223,7 +305,7 @@ function gerarPdfAnexo(payload) {
           '</tbody>' +
         '</table>' +
         '<p class="obs-pequena">' +
-          '<strong>OBS.:</strong> Para fins de matrícula nos grupos LB, a renda familiar bruta mensal <em>per capita</em> deverá ser igual ou inferior a 1 (um) salário mínimo, observados os critérios de cálculo e documentos comprobatórios do Anexo III.' +
+          '<strong>OBS.:</strong> Para fins de matrícula nos grupos LB, a renda familiar bruta mensal <em>per capita</em> deverá ser igual ou inferior a 1 salário mínimo, observados os critérios de cálculo e documentos comprobatórios do Anexo III.' +
         '</p>' +
         '<p class="texto-corrido">DECLARO ainda estar ciente de minha inteira responsabilidade quanto à veracidade das informações ora prestadas.</p>' +
         '<p class="local-data">' + localDataLinha + '</p>' +
@@ -253,7 +335,7 @@ function gerarPdfAnexo(payload) {
       }
 
       corpoHtml =
-        cabecalhoOficial +
+        cabecalhoInstitucional +
         '<div class="titulo-anexo">ANEXO IV<br/>DECLARAÇÃO DE RENDA PARA AUTÔNOMOS</div>' +
         '<p class="texto-corrido">' +
           'Eu, <strong>' + esc(d.nomeDeclarante) + '</strong>, inscrito(a) no CPF sob o nº <strong>' + esc(d.cpfDeclarante) + '</strong>, ' +
@@ -262,8 +344,7 @@ function gerarPdfAnexo(payload) {
         '</p>' +
         '<p class="texto-corrido">' +
           'Declaro que, no período de <strong>' + esc(d.periodoInicio) + '</strong> a <strong>' + esc(d.periodoFim) + '</strong>, ' +
-          'obtive rendimento bruto médio mensal de <strong>' + formatarMoeda(d.rendimentoMedio) + '</strong> ' +
-          '(<em>' + esc(d.valorExtenso) + '</em>).' +
+          'obtive rendimento bruto médio mensal de <strong>' + formatarMoeda(d.rendimentoMedio) + '</strong>.' +
         '</p>' +
         infoCandidato +
         '<p class="texto-corrido">' +
@@ -315,7 +396,7 @@ function gerarPdfAnexo(payload) {
       }
 
       corpoHtml =
-        cabecalhoOficial +
+        cabecalhoInstitucional +
         '<div class="titulo-anexo">ANEXO V<br/>DECLARAÇÃO DE PESSOA SEM RENDA</div>' +
         '<p class="texto-corrido">' +
           'Eu, <strong>' + esc(d.nomeDeclarante) + '</strong>, inscrito(a) no CPF sob o nº <strong>' + esc(d.cpfDeclarante) + '</strong>, ' +
@@ -364,7 +445,7 @@ function gerarPdfAnexo(payload) {
       }
 
       corpoHtml =
-        cabecalhoOficial +
+        cabecalhoInstitucional +
         '<div class="titulo-anexo">ANEXO VI<br/>AUTODECLARAÇÃO ÉTNICO-RACIAL</div>' +
         '<p class="texto-corrido">' +
           'Eu, <strong>' + esc(d.nome) + '</strong>, inscrito(a) no CPF sob o nº <strong>' + esc(d.cpf) + '</strong>, ' +
@@ -482,7 +563,7 @@ function gerarPdfAnexo(payload) {
       }
 
       corpoHtml =
-        cabecalhoOficial +
+        cabecalhoInstitucional +
         '<div class="titulo-anexo">ANEXO VIII<br/>MEMORIAL DESCRITIVO DE PERTENCIMENTO INDÍGENA</div>' +
         '<div class="subtitulo-anexo">(Documento complementar apresentado na matrícula — ' + esc(editalRef) + ')</div>' +
         '<div class="box-dados">' +
@@ -521,16 +602,16 @@ function gerarPdfAnexo(payload) {
         '<style>' +
           '@page { size: A4 portrait; margin: 18mm 18mm 28mm 18mm; }' +
           'body { font-family: Arial, Helvetica, sans-serif; font-size: 10.5pt; color: #111827; line-height: 1.48; margin: 0; padding: 0; }' +
-          '.header-oficial { text-align: center; border-bottom: 1.5px solid #1B5E20; padding-bottom: 8px; margin-bottom: 14px; }' +
-          '.header-oficial .rep { font-size: 9.5pt; font-weight: bold; }' +
-          '.header-oficial .sec { font-size: 9pt; font-weight: bold; }' +
-          '.header-oficial .inst { font-size: 10pt; font-weight: bold; color: #1B5E20; margin-top: 2px; }' +
-          '.header-oficial .coord { font-size: 8.5pt; color: #374151; margin-top: 2px; }' +
+          '.header-iftm { text-align: center; border-bottom: 1.5px solid #1B5E20; padding-bottom: 8px; margin-bottom: 14px; }' +
+          '.header-iftm .rep { font-size: 9.5pt; font-weight: bold; }' +
+          '.header-iftm .sec { font-size: 9pt; font-weight: bold; }' +
+          '.header-iftm .inst { font-size: 10pt; font-weight: bold; color: #1B5E20; margin-top: 2px; }' +
+          '.header-iftm .coord { font-size: 8.5pt; color: #374151; margin-top: 2px; }' +
           '.cabecalho-escola { text-align: center; border: 1px dashed #6B7280; padding: 8px; margin-bottom: 14px; font-size: 9.5pt; background-color: #F9FAFB; }' +
           '.titulo-anexo { text-align: center; font-weight: bold; font-size: 11.5pt; margin: 10px 0 6px 0; color: #111827; }' +
           '.subtitulo-anexo { text-align: center; font-size: 9pt; color: #4B5563; margin-bottom: 12px; }' +
           '.texto-corrido { text-align: justify; margin: 10px 0; }' +
-          '.texto-memorial { text-align: justify; margin: 8px 0 12px 0; line-height: 1.55; white-space: normal; }' +
+          '.texto-memorial { text-align: justify; margin: 8px 0 12px 0; line-height: 1.55; white-space: pre-wrap; }' +
           '.obs-pequena { font-size: 8.8pt; color: #374151; text-align: justify; margin: 8px 0; }' +
           '.local-data { text-align: right; margin-top: 18px; margin-bottom: 24px; font-weight: normal; }' +
           '.tabela-renda { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 9pt; }' +
@@ -558,14 +639,10 @@ function gerarPdfAnexo(payload) {
           '.assinatura-item { width: 68%; margin: 22px auto 6px auto; text-align: center; }' +
           '.linha-assinatura { border-top: 1px solid #111827; margin-bottom: 4px; }' +
           '.legenda-assinatura { font-size: 9pt; color: #1F2937; }' +
-          '.rodape-govbr { margin-top: 18px; padding-top: 6px; border-top: 1px dotted #9CA3AF; font-size: 7.8pt; color: #6B7280; text-align: center; }' +
         '</style>' +
       '</head>' +
       '<body>' +
         corpoHtml +
-        '<div class="rodape-govbr">' +
-          'Documento gerado eletronicamente pelo Assistente de Matrícula do IFTM (2027/1) — Preparado para assinatura digital via Gov.Br (assinador.iti.br).' +
-        '</div>' +
       '</body>' +
       '</html>';
 

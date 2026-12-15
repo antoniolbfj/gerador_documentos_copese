@@ -2,7 +2,7 @@
   function criarDadosAnexo() {
     return {
       membros: [
-        { nome: '', idade: '', parentesco: 'Candidato(a)', ocupacao: '', rendimento: 0 }
+        { nome: '', idade: '', parentesco: 'Candidato(a)', ocupacao: '', rendimento: '' }
       ],
       liderancas: [
         { nome: '', cpf: '', telefone: '', email: '', endereco: '' },
@@ -100,6 +100,7 @@
   // VALIDAÇÃO MATEMÁTICA DE CPF E UTILITÁRIOS
   // =========================================================================
   function validarCPF(cpfStr) {
+    if (!/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(cpfStr)) return false;
     const cpf = (cpfStr || '').replace(/\D/g, '');
     if (cpf.length !== 11) return false;
     if (/^(\d)\1{10}$/.test(cpf)) return false;
@@ -116,6 +117,95 @@
     if (resto === 10 || resto === 11) resto = 0;
     return resto === parseInt(cpf.charAt(10), 10);
   }
+
+  // Usar a mesma grafia na tela e no PDF, inclusive para palavras com acentos e hífens.
+  function padronizarPalavras(texto, localidade = false) {
+    const resultado = texto.normalize('NFC').toLowerCase()
+      .replace(/\p{L}[\p{L}\p{M}]*/gu, palavra => palavra[0].toUpperCase() + palavra.slice(1))
+      .replace(/\bIftm\b/g, 'IFTM');
+    if (!localidade) return resultado;
+    return resultado.replace(/([\s/,(\-])(ac|al|ap|am|ba|ce|df|es|go|ma|mt|ms|mg|pa|pb|pr|pe|pi|rj|rn|rs|ro|rr|sc|sp|se|to)(?=\s*$|[,;)])/gi,
+        trecho => trecho.toUpperCase());
+  }
+
+  function periodoValido(inicio, fim) {
+    const formato = /^(0[1-9]|1[0-2])\/[1-9]\d{3}$/;
+    const anoMes = valor => valor.slice(3) + valor.slice(0, 2);
+    return formato.test(inicio) && formato.test(fim) && anoMes(inicio) <= anoMes(fim);
+  }
+
+  function telefoneValido(valor) {
+    return /^(?:\(\d{2}\)|\d{2})\s?\d{4,5}-?\d{4}$/.test(valor);
+  }
+
+  function lerRenda(valor) {
+    const texto = String(valor ?? '').trim();
+    // Sem parseFloat parcial. Aceita 1234,56, 1.234,56 ou 1234.56.
+    const brasileiro = /^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/;
+    const formatoBR = brasileiro.test(texto);
+    if (!formatoBR && !/^\d+\.\d{1,2}$/.test(texto)) return NaN;
+    const numero = Number(formatoBR ? texto.replace(/\./g, '').replace(',', '.') : texto);
+    return Number.isSafeInteger(Math.round(numero * 100)) ? numero : NaN;
+  }
+
+  function rendaParaCampo(valor) {
+    const numero = lerRenda(valor);
+    return Number.isFinite(numero) ? numero.toFixed(2).replace('.', ',') : '';
+  }
+
+  function campoDePalavras(el) {
+    return el.matches('input[type="text"]:not([inputmode]):not(.mask-uf)') && !el.readOnly;
+  }
+
+  function normalizarCampo(el, finalizado) {
+    let valor = el.value;
+    if (campoDePalavras(el)) {
+      const localidade = /cidade|municipio|endereco|lid_end/i.test(el.id);
+      valor = padronizarPalavras(finalizado ? valor.trim().replace(/\s+/g, ' ') : valor, localidade);
+    } else if (el.classList.contains('mask-uf')) {
+      valor = valor.toUpperCase();
+    } else if (el.inputMode === 'decimal' || el.classList.contains('idade')) {
+      const moeda = el.inputMode === 'decimal';
+      if (moeda) valor = valor.trim().replace(/^R\$\s*/i, '');
+      const valido = moeda ? /^[\d,.]*$/.test(valor) : /^\d*$/.test(valor);
+      if (!finalizado || !valido) el.classList.toggle('is-invalid', !valido);
+      if (!valido) {
+        // Nunca transformar, por exemplo, -10 em 10 ou 1e3 em 13.
+        valor = '';
+      }
+      if (finalizado && moeda && valor) {
+        const formatado = rendaParaCampo(valor);
+        el.classList.toggle('is-invalid', !formatado);
+        if (formatado) valor = formatado;
+      }
+    } else if (typeof IMask === 'undefined') {
+      if (el.classList.contains('mask-cpf')) valor = valor.replace(/\D/g, '').slice(0, 11);
+      if (el.classList.contains('mask-tel')) valor = valor.replace(/\D/g, '').slice(0, 11);
+      if (el.classList.contains('mask-mesano')) {
+        valor = valor.replace(/\D/g, '').slice(0, 6).replace(/^(\d{2})(\d)/, '$1/$2');
+      }
+    }
+    if (valor !== el.value) {
+      const cursor = el.selectionStart;
+      el.value = valor;
+      if (!finalizado && cursor !== null) el.setSelectionRange(cursor, cursor);
+    }
+  }
+
+  // A fase de captura atualiza o valor antes do oninput dos moradores, inclusive após colar.
+  const formulario = document.getElementById('conteudoEtapaFormulario');
+  formulario.addEventListener('beforeinput', evento => {
+    const el = evento.target;
+    if (evento.inputType !== 'insertText' || evento.data?.length !== 1) return;
+    if ((el.inputMode === 'decimal' && /[^\d,.]/.test(evento.data)) ||
+        (el.classList.contains('idade') && /\D/.test(evento.data))) evento.preventDefault();
+  });
+  formulario.addEventListener('input', evento => {
+    if (!evento.isComposing && evento.target.matches('input')) normalizarCampo(evento.target, false);
+  }, true);
+  formulario.addEventListener('focusout', evento => {
+    if (evento.target.matches('input')) normalizarCampo(evento.target, true);
+  });
 
   function aplicarMascarasNaTela() {
     if (typeof IMask === 'undefined') return;
@@ -211,13 +301,24 @@
     }
   }
 
+  // Preserva aspas e símbolos dos campos ao reconstruir o formulário com innerHTML.
+  function valoresParaHtml(dados) {
+    const campos = { ...dados };
+    for (const chave of Object.keys(campos)) {
+      if (typeof campos[chave] === 'string') {
+        campos[chave] = campos[chave].replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+      }
+    }
+    return campos;
+  }
+
   function renderizarEtapa() {
     atualizarBarraProgresso();
     exibirErro(null);
     const container = document.getElementById('conteudoEtapaFormulario');
     const a = APP_STATE.anexo;
     const e = APP_STATE.etapaAtual;
-    const d = APP_STATE.dados;
+    const d = valoresParaHtml(APP_STATE.dados);
     const isTec = APP_STATE.nivel === 'TECNICO';
     const etapaEnsino = isTec ? 'Ensino Fundamental' : 'Ensino Médio';
 
@@ -335,7 +436,7 @@
           </div>
         `;
       } else if (e === 1) {
-        if (!d.membros[0].nome && d.nome) d.membros[0].nome = d.nome;
+        if (!APP_STATE.dados.membros[0].nome) APP_STATE.dados.membros[0].nome = APP_STATE.dados.nome;
 
         html = `
           <div class="form-section-card">
@@ -353,7 +454,7 @@
             <div class="mb-3">
               <label class="form-label">Outros rendimentos da família (Aluguel/Arrendamento)</label>
               <span class="form-help">Se não houver, deixe R$ 0,00.</span>
-              <input type="number" step="0.01" min="0" inputmode="decimal" id="f_outrosRendimentos" class="form-control" value="${d.outrosRendimentos || 0}" oninput="recalcularRendaFamilia()">
+              <input type="text" inputmode="decimal" id="f_outrosRendimentos" class="form-control" value="${rendaParaCampo(d.outrosRendimentos ?? 0)}" oninput="recalcularRendaFamilia()">
             </div>
 
             <div class="renda-resumo-box" id="boxResumoRenda">
@@ -465,11 +566,7 @@
             </div>
             <div class="mb-3">
               <label class="form-label">Rendimento bruto médio mensal (R$) *</label>
-              <input type="number" step="0.01" min="0" inputmode="decimal" id="f_rendimentoMedio" class="form-control" placeholder="Ex.: 1400.00" value="${d.rendimentoMedio || ''}">
-            </div>
-            <div class="mb-3">
-              <label class="form-label">Valor por extenso *</label>
-              <input type="text" id="f_valorExtenso" class="form-control" placeholder="Ex.: mil e quatrocentos reais" value="${d.valorExtenso || ''}">
+              <input type="text" inputmode="decimal" id="f_rendimentoMedio" class="form-control" placeholder="Ex.: 1.400,00" value="${rendaParaCampo(d.rendimentoMedio)}">
             </div>
             <div class="mb-3">
               <label class="form-label">Cidade/UF *</label>
@@ -696,9 +793,9 @@
       } else {
         let blocoLiderancasForm = '';
         if (isTec) {
-          blocoLiderancasForm = `<p class="small text-secondary mb-3">Conforme o Edital nº 015/2026 (Técnico Integrado), informe os dados das <strong>3 (três) lideranças</strong> que assinarão a declaração:</p>`;
+          blocoLiderancasForm = `<p class="small text-secondary mb-3">Conforme o Edital nº 015/2026 (Técnico Integrado), informe os dados das <strong>3 lideranças</strong> que assinarão a declaração:</p>`;
           for (let i = 0; i < 3; i++) {
-            const l = d.liderancas[i] || {};
+            const l = valoresParaHtml(d.liderancas[i]);
             blocoLiderancasForm += `
               <div class="morador-card">
                 <h6 class="fw-bold text-success mb-2">Liderança ${i + 1}</h6>
@@ -819,8 +916,13 @@
               <div class="invalid-feedback">CPF inválido.</div>
             </div>
             <div class="mb-3">
-              <label class="form-label">Telefone e/ou E-mail da Liderança *</label>
-              <input type="text" id="f_contatoLider" class="form-control" placeholder="(00) 00000-0000 / email@..." value="${d.contatoLider || ''}">
+              <label class="form-label" for="f_liderTelefone">Telefone da liderança</label>
+              <span class="form-help">Informe o telefone, o e-mail ou ambos.</span>
+              <input type="text" id="f_liderTelefone" inputmode="tel" class="form-control mask-tel" placeholder="(00) 00000-0000" value="${d.liderTelefone || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="f_liderEmail">E-mail da liderança</label>
+              <input type="email" id="f_liderEmail" class="form-control" value="${d.liderEmail || ''}">
             </div>
             <div class="mb-3">
               <label class="form-label">Cidade/UF de assinatura *</label>
@@ -877,7 +979,7 @@
             </p>
 
             <div class="mb-2">
-              <textarea id="f_relato" rows="10" class="form-control" placeholder="Conte aqui sua trajetória, origem familiar, relação com seu povo/comunidade e vivências..." oninput="atualizarContadorLauda()">${d.relato || ''}</textarea>
+              <textarea id="f_relato" rows="10" class="form-control" placeholder="Conte aqui sua trajetória, origem familiar, relação com seu povo/comunidade e vivências..." oninput="atualizarContadorLauda()"></textarea>
             </div>
 
             <div class="d-flex justify-content-between align-items-center small mb-1">
@@ -949,6 +1051,7 @@
       recalcularRendaFamilia();
     }
     if (a === 'VIII' && e === 1) {
+      document.getElementById('f_relato').value = APP_STATE.dados.relato || '';
       atualizarContadorLauda();
     }
   }
@@ -972,8 +1075,8 @@
   }
 
   function atualizarContadorLauda() {
-    const txt = (document.getElementById('f_relato')?.value || '').trim();
-    const len = txt.length;
+    APP_STATE.dados.relato = document.getElementById('f_relato').value;
+    const len = APP_STATE.dados.relato.trim().length;
     const minLauda = 1500;
     const pct = Math.min(100, Math.round((len / minLauda) * 100));
 
@@ -1002,7 +1105,7 @@
     const container = document.getElementById('listaMembrosContainer');
     if (!container) return;
 
-    container.innerHTML = APP_STATE.dados.membros.map((m, idx) => `
+    container.innerHTML = APP_STATE.dados.membros.map(valoresParaHtml).map((m, idx) => `
       <div class="morador-card">
         <div class="d-flex justify-content-between align-items-center mb-2">
           <span class="fw-bold text-success">${idx === 0 ? '1. Você (Candidato/a)' : `${idx + 1}. Morador(a) da casa`}</span>
@@ -1015,7 +1118,7 @@
         <div class="row g-2 mb-2">
           <div class="col-4">
             <label class="form-label">Idade *</label>
-            <input type="number" min="0" max="120" inputmode="numeric" class="form-control" value="${m.idade || ''}" oninput="atualizarMembro(${idx}, 'idade', this.value)">
+            <input type="text" inputmode="numeric" class="form-control idade" value="${m.idade ?? ''}" oninput="atualizarMembro(${idx}, 'idade', this.value)">
           </div>
           <div class="col-8">
             <label class="form-label">Parentesco *</label>
@@ -1029,7 +1132,7 @@
           </div>
           <div class="col-5">
             <label class="form-label">Renda Bruta (R$) *</label>
-            <input type="number" step="0.01" min="0" inputmode="decimal" class="form-control" placeholder="0.00" value="${m.rendimento || ''}" oninput="atualizarMembro(${idx}, 'rendimento', this.value)">
+            <input type="text" inputmode="decimal" class="form-control" placeholder="0,00" value="${rendaParaCampo(m.rendimento)}" oninput="atualizarMembro(${idx}, 'rendimento', this.value)">
           </div>
         </div>
       </div>
@@ -1037,12 +1140,12 @@
   }
 
   function atualizarMembro(idx, campo, valor) {
-    APP_STATE.dados.membros[idx][campo] = campo === 'rendimento' ? (parseFloat(valor) || 0) : valor;
+    APP_STATE.dados.membros[idx][campo] = valor;
     if (campo === 'rendimento') recalcularRendaFamilia();
   }
 
   function adicionarMembro() {
-    APP_STATE.dados.membros.push({ nome: '', idade: '', parentesco: '', ocupacao: '', rendimento: 0 });
+    APP_STATE.dados.membros.push({ nome: '', idade: '', parentesco: '', ocupacao: '', rendimento: '' });
     renderizarListaMembros();
     recalcularRendaFamilia();
   }
@@ -1058,9 +1161,10 @@
   }
 
   function recalcularRendaFamilia() {
-    const soma = APP_STATE.dados.membros.reduce((acc, m) => acc + (Number(m.rendimento) || 0), 0);
-    const outros = parseFloat(document.getElementById('f_outrosRendimentos')?.value) || 0;
-    APP_STATE.dados.outrosRendimentos = outros;
+    const soma = APP_STATE.dados.membros.reduce((acc, m) => acc + (lerRenda(m.rendimento) || 0), 0);
+    const valorOutros = document.getElementById('f_outrosRendimentos').value;
+    APP_STATE.dados.outrosRendimentos = valorOutros;
+    const outros = lerRenda(valorOutros) || 0;
 
     const total = soma + outros;
     const qtd = APP_STATE.dados.membros.length || 1;
@@ -1097,8 +1201,15 @@
     const d = APP_STATE.dados;
     const isTec = APP_STATE.nivel === 'TECNICO';
 
-    const val = id => (document.getElementById(id)?.value || '').trim();
+    const val = id => {
+      const campo = document.getElementById(id);
+      if (!campo) return '';
+      normalizarCampo(campo, true);
+      return campo.value.trim();
+    };
     const radio = name => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
+
+    if (formulario.querySelector('input[type="email"]:invalid')) return 'Confira o endereço de e-mail da liderança.';
 
     // ANEXO I
     if (a === 'I') {
@@ -1127,8 +1238,8 @@
         d.nome = val('f_nome');
         d.cpf = val('f_cpf');
         d.menorIdade = radio('f_menorIdade');
-        d.nomeResponsavel = val('f_nomeResponsavel');
-        d.cpfResponsavel = val('f_cpfResponsavel');
+        d.nomeResponsavel = d.menorIdade === 'SIM' ? val('f_nomeResponsavel') : '';
+        d.cpfResponsavel = d.menorIdade === 'SIM' ? val('f_cpfResponsavel') : '';
 
         if (d.nome.split(/\s+/).length < 2) return 'Informe seu nome completo (nome e sobrenome).';
         if (!validarCPF(d.cpf)) return 'Informe um CPF válido para o(a) candidato(a).';
@@ -1141,9 +1252,21 @@
         for (let i = 0; i < d.membros.length; i++) {
           const m = d.membros[i];
           if (!(m.nome || '').trim()) return `Informe o nome completo do morador ${i + 1}.`;
-          if (m.idade === '' || Number(m.idade) < 0) return `Informe a idade válida do morador ${i + 1}.`;
+          if (!/^\d{1,3}$/.test(m.idade) || Number(m.idade) > 120) return `Informe a idade do morador ${i + 1} em anos completos, de 0 a 120.`;
+          if (!Number.isFinite(lerRenda(m.rendimento))) return `Informe a renda do morador ${i + 1} em números, com até 2 casas decimais. Se não tiver renda, digite 0.`;
           if (i > 0 && !(m.parentesco || '').trim()) return `Informe o parentesco do morador ${i + 1}.`;
           if (!(m.ocupacao || '').trim()) return `Informe a ocupação/atividade do morador ${i + 1} (ex.: Estudante, Desempregado).`;
+        }
+        const outros = lerRenda(val('f_outrosRendimentos') || '0');
+        if (!Number.isFinite(outros) || document.getElementById('f_outrosRendimentos').classList.contains('is-invalid')) {
+          return 'Digite apenas números em outros rendimentos. Se não houver, digite 0.';
+        }
+        d.outrosRendimentos = outros;
+        for (const m of d.membros) {
+          m.nome = padronizarPalavras(m.nome.trim().replace(/\s+/g, ' '));
+          m.ocupacao = padronizarPalavras(m.ocupacao.trim().replace(/\s+/g, ' '));
+          if (m !== d.membros[0]) m.parentesco = padronizarPalavras(m.parentesco.trim().replace(/\s+/g, ' '));
+          m.rendimento = lerRenda(m.rendimento);
         }
       } else {
         d.cidade = val('f_cidade');
@@ -1175,15 +1298,13 @@
         d.atividade = val('f_atividade');
         d.periodoInicio = val('f_periodoInicio');
         d.periodoFim = val('f_periodoFim');
-        d.rendimentoMedio = parseFloat(val('f_rendimentoMedio'));
-        d.valorExtenso = val('f_valorExtenso');
+        d.rendimentoMedio = lerRenda(val('f_rendimentoMedio'));
         d.cidade = val('f_cidade');
         d.dataAssinatura = val('f_dataAssinatura');
 
         if (!d.atividade) return 'Informe a atividade exercida como autônomo(a).';
-        if (d.periodoInicio.length < 7 || d.periodoFim.length < 7) return 'Informe o período inicial e final no formato MM/AAAA.';
-        if (isNaN(d.rendimentoMedio) || d.rendimentoMedio <= 0) return 'Informe um rendimento bruto médio mensal maior que zero.';
-        if (!d.valorExtenso) return 'Escreva o valor do rendimento por extenso.';
+        if (!periodoValido(d.periodoInicio, d.periodoFim)) return 'Informe meses válidos em ordem cronológica no formato MM/AAAA.';
+        if (!Number.isFinite(d.rendimentoMedio) || d.rendimentoMedio <= 0) return 'Informe o rendimento em números, maior que 0 e com até 2 casas decimais.';
         if (!d.cidade) return 'Informe a cidade/UF.';
         if (!d.dataAssinatura) return 'Selecione a data da declaração.';
       }
@@ -1197,12 +1318,12 @@
         d.periodoInicio = val('f_periodoInicio');
         d.periodoFim = val('f_periodoFim');
         d.menorIdade = radio('f_menorIdade');
-        d.nomeResponsavel = val('f_nomeResponsavel');
-        d.cpfResponsavel = val('f_cpfResponsavel');
+        d.nomeResponsavel = d.menorIdade === 'SIM' ? val('f_nomeResponsavel') : '';
+        d.cpfResponsavel = d.menorIdade === 'SIM' ? val('f_cpfResponsavel') : '';
 
         if (d.nomeDeclarante.split(/\s+/).length < 2) return 'Informe o nome completo do(a) declarante.';
         if (!validarCPF(d.cpfDeclarante)) return 'Informe um CPF válido para o(a) declarante.';
-        if (d.periodoInicio.length < 7 || d.periodoFim.length < 7) return 'Informe o período no formato MM/AAAA.';
+        if (!periodoValido(d.periodoInicio, d.periodoFim)) return 'Informe meses válidos em ordem cronológica no formato MM/AAAA.';
         if (d.menorIdade === 'SIM') {
           if (d.nomeResponsavel.split(/\s+/).length < 2) return 'Informe o nome completo do(a) responsável legal.';
           if (!validarCPF(d.cpfResponsavel)) return 'Informe um CPF válido para o(a) responsável legal.';
@@ -1232,8 +1353,8 @@
         if (!d.autodeclaracao) return 'Selecione uma opção de autodeclaração étnico-racial.';
       } else {
         d.menorIdade = radio('f_menorIdade');
-        d.nomeResponsavel = val('f_nomeResponsavel');
-        d.cpfResponsavel = val('f_cpfResponsavel');
+        d.nomeResponsavel = d.menorIdade === 'SIM' ? val('f_nomeResponsavel') : '';
+        d.cpfResponsavel = d.menorIdade === 'SIM' ? val('f_cpfResponsavel') : '';
         d.cidade = val('f_cidade');
         d.dataAssinatura = val('f_dataAssinatura');
 
@@ -1272,7 +1393,7 @@
 
             if (ln.split(/\s+/).length < 2) return `Informe o nome completo da Liderança ${i + 1}.`;
             if (!validarCPF(lc)) return `Informe um CPF válido para a Liderança ${i + 1}.`;
-            if (!lt) return `Informe o telefone da Liderança ${i + 1}.`;
+            if (!telefoneValido(lt)) return `Informe o telefone com DDD da Liderança ${i + 1}.`;
             if (!lend) return `Informe o endereço da Liderança ${i + 1}.`;
 
             d.liderancas[i] = { nome: ln, cpf: lc, telefone: lt, email: le, endereco: lend };
@@ -1286,7 +1407,7 @@
 
           if (d.liderNome.split(/\s+/).length < 2) return 'Informe o nome completo da liderança ou representante.';
           if (!validarCPF(d.liderCpf)) return 'Informe um CPF válido para a liderança.';
-          if (!d.liderTelefone) return 'Informe o telefone da liderança.';
+          if (!telefoneValido(d.liderTelefone)) return 'Informe o telefone da liderança com DDD.';
           if (!d.liderEndereco) return 'Informe o endereço da liderança.';
         }
         d.cidade = val('f_cidade');
@@ -1309,17 +1430,19 @@
         if (!validarCPF(d.cpf)) return 'Informe um CPF válido para o(a) candidato(a).';
         if (!d.nomeQuilombo) return 'Informe o nome da comunidade remanescente de quilombo.';
         if (!d.municipioQuilombo) return 'Informe o município do quilombo.';
-        if (d.ufQuilombo.length !== 2) return 'Informe a sigla da UF com 2 letras (ex.: MG).';
+        if (!/^[A-Z]{2}$/.test(d.ufQuilombo)) return 'Informe a sigla da UF com 2 letras (ex.: MG).';
       } else {
         d.liderNome = val('f_liderNome');
         d.liderCpf = val('f_liderCpf');
-        d.contatoLider = val('f_contatoLider');
+        d.liderTelefone = val('f_liderTelefone');
+        d.liderEmail = val('f_liderEmail');
         d.cidade = val('f_cidade');
         d.dataAssinatura = val('f_dataAssinatura');
 
         if (d.liderNome.split(/\s+/).length < 2) return 'Informe o nome completo da liderança quilombola.';
         if (!validarCPF(d.liderCpf)) return 'Informe um CPF válido para a liderança.';
-        if (!d.contatoLider) return 'Informe telefone e/ou e-mail para contato da liderança.';
+        if (!d.liderTelefone && !d.liderEmail) return 'Informe telefone e/ou e-mail para contato da liderança.';
+        if (d.liderTelefone && !telefoneValido(d.liderTelefone)) return 'Informe o telefone da liderança com DDD.';
         if (!d.cidade) return 'Informe a cidade/UF.';
         if (!d.dataAssinatura) return 'Selecione a data da declaração.';
       }
@@ -1338,14 +1461,15 @@
         if (!validarCPF(d.cpf)) return 'Informe um CPF válido.';
         if (!d.povoEtnia) return 'Informe o povo ou etnia indígena à qual pertence.';
       } else if (e === 1) {
-        d.relato = val('f_relato');
-        if (d.relato.length < 1500) {
-          return `Seu relato possui ${d.relato.length} caracteres. O edital exige extensão mínima de 1 lauda (pelo menos 1.500 caracteres).`;
+        d.relato = document.getElementById('f_relato').value;
+        const tamanho = d.relato.trim().length;
+        if (tamanho < 1500) {
+          return `Seu relato possui ${tamanho} caracteres. O edital exige extensão mínima de 1 lauda (pelo menos 1.500 caracteres).`;
         }
       } else {
         d.menorIdade = radio('f_menorIdade');
-        d.nomeResponsavel = val('f_nomeResponsavel');
-        d.cpfResponsavel = val('f_cpfResponsavel');
+        d.nomeResponsavel = d.menorIdade === 'SIM' ? val('f_nomeResponsavel') : '';
+        d.cpfResponsavel = d.menorIdade === 'SIM' ? val('f_cpfResponsavel') : '';
         d.cidade = val('f_cidade');
         d.dataAssinatura = val('f_dataAssinatura');
 
