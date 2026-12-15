@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>IFTM 2027/1 | Assistente de Documentos para Matrícula</title>
+  <!-- Bootstrap 5.3 + Bootstrap Icons (CDN gratuito e leve) -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+
+  <!-- Cabeçalho Institucional Fixo -->
+  <header class="topbar-iftm">
+    <div class="app-container py-0">
+      <span class="topbar-badge"><i class="bi bi-building-check me-1"></i> Instituto Federal do Triângulo Mineiro — IFTM</span>
+      <h1 class="topbar-title">Assistente de Documentos de Matrícula 2027/1</h1>
+      <p class="topbar-sub" id="topbarContexto">Processo Seletivo Oficial IFTM • Pronto para assinatura Gov.Br</p>
+    </div>
+  </header>
+
+  <!-- Overlay de Geração de PDF -->
+  <div class="loading-overlay" id="loadingOverlay">
+    <div class="spinner-border text-success mb-3" style="width: 3rem; height: 3rem;" role="status"></div>
+    <h5 class="fw-bold text-success">Gerando seu documento oficial do IFTM...</h5>
+    <p class="text-muted small mb-0">Formatando o PDF com margens seguras para assinatura eletrônica no Gov.Br.</p>
+  </div>
+
+  <main class="app-container">
+
+    <!-- =================================================================== -->
+    <!-- TELA 1: BOAS-VINDAS + ESCOLHA DO PROCESSO SELETIVO                  -->
+    <!-- =================================================================== -->
+    <section id="telaBoasVindas">
+      <div class="welcome-card">
+        <div class="welcome-title">
+          <i class="bi bi-trophy-fill me-1"></i> Parabéns pela sua aprovação no IFTM!
+        </div>
+        <p class="mb-2">
+          Seja muito bem-vindo(a) ao <strong>Instituto Federal de Educação, Ciência e Tecnologia do Triângulo Mineiro (IFTM)</strong>! Estamos muito felizes em receber você na nossa instituição.
+        </p>
+        <p class="mb-0 text-secondary" style="font-size: 0.92rem;">
+          Este aplicativo oficial do IFTM foi criado para ajudar você a preencher corretamente os <strong>anexos exigidos na solicitação de matrícula 2027/1</strong> diretamente pelo celular.
+        </p>
+        <div class="benefit-pill">
+          <strong><i class="bi bi-shield-check me-1"></i> Como este app ajuda você:</strong>
+          <ul class="mb-0 ps-3 mt-1">
+            <li>Evita erros de preenchimento, cálculos incorretos de renda ou campos esquecidos que podem indeferir sua matrícula;</li>
+            <li>Gera o formulário oficial do IFTM em <strong>PDF limpo</strong>, pronto para você assinar digitalmente pelo <strong>Gov.Br</strong> e enviar no sistema de matrículas.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h6 class="fw-bold text-uppercase text-secondary mb-2" style="font-size: 0.82rem; letter-spacing: 0.5px;">
+        Passo 1: Selecione o processo seletivo em que você foi aprovado(a)
+      </h6>
+
+      <button type="button" class="choice-card" onclick="selecionarNivel('TECNICO')">
+        <div class="choice-icon"><i class="bi bi-mortarboard-fill"></i></div>
+        <div>
+          <p class="choice-title">Cursos Técnicos Integrados 2027/1</p>
+          <p class="choice-desc">Ensino Médio integrado ao Técnico • Edital nº 015/2026</p>
+        </div>
+        <i class="bi bi-chevron-right ms-auto text-muted"></i>
+      </button>
+
+      <button type="button" class="choice-card" onclick="selecionarNivel('GRADUACAO')">
+        <div class="choice-icon"><i class="bi bi-book-half"></i></div>
+        <div>
+          <p class="choice-title">Cursos de Graduação 2027/1</p>
+          <p class="choice-desc">Bacharelado, Licenciatura e Tecnologia • Edital nº 014/2026</p>
+        </div>
+        <i class="bi bi-chevron-right ms-auto text-muted"></i>
+      </button>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- TELA 2: SELEÇÃO DO ANEXO / FORMULÁRIO DO IFTM                       -->
+    <!-- =================================================================== -->
+    <section id="telaSelecaoAnexo" class="d-none">
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1" id="badgeNivelAtual"></span>
+        <button type="button" class="btn btn-link btn-sm text-decoration-none p-0" onclick="voltarParaInicio()">
+          <i class="bi bi-arrow-left-short"></i> Trocar curso
+        </button>
+      </div>
+
+      <h5 class="fw-bold mb-1">Qual anexo do IFTM você precisa preencher?</h5>
+      <p class="text-secondary small mb-3">Toque no documento exigido para o seu grupo de concorrência:</p>
+
+      <div id="listaAnexosCards">
+        <button type="button" class="choice-card" onclick="abrirAnexo('I')">
+          <div class="choice-icon">I</div>
+          <div>
+            <p class="choice-title">Anexo I — Estudo em Escola Pública</p>
+            <p class="choice-desc">Para cotas LB/LI quando o histórico escolar não informa rede pública</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+
+        <button type="button" class="choice-card" onclick="abrirAnexo('II')">
+          <div class="choice-icon">II</div>
+          <div>
+            <p class="choice-title">Anexo II — Declaração Socioeconômica</p>
+            <p class="choice-desc">Composição familiar e cálculo automático de renda per capita (grupos LB)</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+
+        <button type="button" class="choice-card" onclick="abrirAnexo('IV')">
+          <div class="choice-icon">IV</div>
+          <div>
+            <p class="choice-title">Anexo IV — Renda para Autônomos</p>
+            <p class="choice-desc">Para integrante da família com renda informal ou autônoma (grupos LB)</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+
+        <button type="button" class="choice-card" onclick="abrirAnexo('V')">
+          <div class="choice-icon">V</div>
+          <div>
+            <p class="choice-title">Anexo V — Declaração de Pessoa sem Renda</p>
+            <p class="choice-desc">Para integrante da família sem rendimentos computáveis (grupos LB)</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+
+        <button type="button" class="choice-card" onclick="abrirAnexo('VI')">
+          <div class="choice-icon">VI</div>
+          <div>
+            <p class="choice-title">Anexo VI — Autodeclaração Étnico-Racial</p>
+            <p class="choice-desc">Obrigatório para cotas Preto(a), Pardo(a), Indígena ou Quilombola</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+
+        <button type="button" class="choice-card" onclick="abrirAnexo('VII')">
+          <div class="choice-icon">VII</div>
+          <div>
+            <p class="choice-title">Anexo VII — Pertencimento Indígena</p>
+            <p class="choice-desc">Declaração assinada por liderança(s) ou associação indígena (se não tiver RANI)</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+
+        <button type="button" class="choice-card" onclick="abrirAnexo('VIIA')">
+          <div class="choice-icon">VII-A</div>
+          <div>
+            <p class="choice-title">Anexo VII-A — Pertencimento Quilombola</p>
+            <p class="choice-desc">Declaração assinada por liderança/responsável pelo quilombo</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+
+        <button type="button" class="choice-card" onclick="abrirAnexo('VIII')">
+          <div class="choice-icon">VIII</div>
+          <div>
+            <p class="choice-title">Anexo VIII — Memorial Descritivo Indígena</p>
+            <p class="choice-desc">Relato pessoal obrigatório (mínimo de 1 lauda) para candidatos(as) indígenas</p>
+          </div>
+          <i class="bi bi-chevron-right ms-auto text-muted"></i>
+        </button>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- TELA 3: FORMULÁRIO GUIADO EM ETAPAS (DINÂMICO POR ANEXO)            -->
+    <!-- =================================================================== -->
+    <section id="telaFormulario" class="d-none">
+      <div class="d-flex justify-content-between align-items-center mb-1">
+        <span class="small fw-bold text-success" id="labelPassoAtual">Passo 1 de 2</span>
+        <span class="small text-muted" id="labelAnexoAtual"></span>
+      </div>
+      <div class="step-pill">
+        <div class="step-pill-bar" id="barraProgresso" style="width: 50%;"></div>
+      </div>
+
+      <!-- Alerta dinâmico de validação -->
+      <div class="alert alert-danger d-none py-2 px-3 small" id="alertaValidacao" role="alert"></div>
+
+      <!-- Container onde os campos da etapa atual são renderizados -->
+      <div id="conteudoEtapaFormulario"></div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- TELA 4: SUCESSO + DOWNLOAD + GUIA RÁPIDO GOV.BR                     -->
+    <!-- =================================================================== -->
+    <section id="telaSucesso" class="d-none">
+      <div class="form-section-card text-center border border-success">
+        <div class="text-success mb-2" style="font-size: 3rem;">
+          <i class="bi bi-check-circle-fill"></i>
+        </div>
+        <h4 class="fw-bold text-success mb-1">Documento Oficial IFTM Gerado!</h4>
+        <p class="text-secondary small mb-3">
+          Seu arquivo PDF já foi baixado (ou clique no botão abaixo para salvar novamente no celular):
+        </p>
+
+        <div class="bg-light border rounded-3 p-2 mb-3 small fw-bold text-break" id="nomeArquivoGeradoBox"></div>
+
+        <button type="button" class="btn btn-success w-100 py-3 fw-bold rounded-3" id="btnBaixarNovamente">
+          <i class="bi bi-download me-1"></i> Baixar PDF Novamente
+        </button>
+      </div>
+
+      <div class="d-grid gap-2 mb-3">
+        <button type="button" class="btn btn-outline-success py-2 rounded-3" onclick="voltarParaListaAnexos()">
+          <span class="d-block fw-bold"><i class="bi bi-file-earmark-plus me-1" aria-hidden="true"></i> Preencher outro anexo</span>
+          <small>Continuar no mesmo processo seletivo</small>
+        </button>
+        <button type="button" class="btn btn-outline-secondary py-2 rounded-3" onclick="reiniciarPreenchimento()">
+          <span class="d-block fw-bold"><i class="bi bi-house-door me-1" aria-hidden="true"></i> Voltar ao início</span>
+          <small>Escolher o curso e começar do zero</small>
+        </button>
+      </div>
+
+      <div class="form-section-card">
+        <h6 class="fw-bold text-primary mb-2">
+          <i class="bi bi-pen-fill me-1"></i> Como assinar no Gov.Br antes de enviar ao IFTM:
+        </h6>
+        <ol class="small text-secondary ps-3 mb-0">
+          <li class="mb-2">Acesse <strong>assinador.iti.br</strong> no navegador do celular ou abra o aplicativo <strong>Gov.Br</strong> (conta nível Prata ou Ouro);</li>
+          <li class="mb-2">Escolha o arquivo PDF que você acabou de salvar (<span class="fw-semibold" id="nomeArquivoInstrucao"></span>);</li>
+          <li class="mb-2">Posicione o selo de assinatura sobre a linha indicada no final do documento e conclua;</li>
+          <li>Baixe a versão <strong>assinada digitalmente</strong> e anexe-a no portal de matrículas do IFTM.</li>
+        </ol>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- Barra Inferior Fixa (Polegar) para o Formulário -->
+  <div class="bottom-action-bar d-none" id="barraInferiorForm">
+    <div class="bottom-action-inner">
+      <button type="button" class="btn-voltar" id="btnVoltarEtapa" onclick="etapaAnterior()">
+        <i class="bi bi-arrow-left"></i> Voltar
+      </button>
+      <button type="button" class="btn-iftm" id="btnAvancarEtapa" onclick="proximaEtapa()">
+        Continuar <i class="bi bi-arrow-right"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- IMask.js (máscaras leves e bloqueio de caracteres inválidos) -->
+  <script src="https://unpkg.com/imask@7.6.1/dist/imask.min.js"></script>
+  <?!= include('Scripts'); ?>
+</body>
+</html>

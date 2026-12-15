@@ -1,0 +1,1449 @@
+<script>
+  function criarDadosAnexo() {
+    return {
+      membros: [
+        { nome: '', idade: '', parentesco: 'Candidato(a)', ocupacao: '', rendimento: 0 }
+      ],
+      liderancas: [
+        { nome: '', cpf: '', telefone: '', email: '', endereco: '' },
+        { nome: '', cpf: '', telefone: '', email: '', endereco: '' },
+        { nome: '', cpf: '', telefone: '', email: '', endereco: '' }
+      ]
+    };
+  }
+
+  const CONTEXTO_INICIAL = document.getElementById('topbarContexto').textContent;
+  const APP_STATE = {
+    nivel: null,        // 'TECNICO' ou 'GRADUACAO'
+    anexo: null,        // 'I', 'II', 'IV', 'V', 'VI', 'VII', 'VIIA', 'VIII'
+    etapaAtual: 0,
+    totalEtapas: 2,
+    candidato: null,
+    dados: criarDadosAnexo(),
+    ultimoPdfBase64: null,
+    ultimoNomeArquivo: null
+  };
+
+  // Salário mínimo de referência (pode ser atualizado facilmente em 1 linha)
+  const SALARIO_MINIMO_REF = 1621.00;
+
+  // =========================================================================
+  // NAVEGAÇÃO ENTRE TELAS PRINCIPAIS
+  // =========================================================================
+  function mostrarSecao(idSecao) {
+    ['telaBoasVindas', 'telaSelecaoAnexo', 'telaFormulario', 'telaSucesso'].forEach(id => {
+      document.getElementById(id).classList.add('d-none');
+    });
+    document.getElementById(idSecao).classList.remove('d-none');
+
+    const barra = document.getElementById('barraInferiorForm');
+    if (idSecao === 'telaFormulario') {
+      barra.classList.remove('d-none');
+    } else {
+      barra.classList.add('d-none');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function selecionarNivel(nivel) {
+    APP_STATE.nivel = nivel;
+    const textoNivel = nivel === 'TECNICO'
+      ? 'Técnico Integrado 2027/1 (Edital 015/2026)'
+      : 'Graduação 2027/1 (Edital 014/2026)';
+    document.getElementById('badgeNivelAtual').textContent = textoNivel;
+    document.getElementById('topbarContexto').textContent = 'IFTM • ' + textoNivel;
+    mostrarSecao('telaSelecaoAnexo');
+  }
+
+  function voltarParaInicio() {
+    APP_STATE.nivel = null;
+    document.getElementById('badgeNivelAtual').textContent = '';
+    document.getElementById('topbarContexto').textContent = CONTEXTO_INICIAL;
+    mostrarSecao('telaBoasVindas');
+  }
+
+  function limparDocumento() {
+    APP_STATE.anexo = null;
+    APP_STATE.etapaAtual = 0;
+    APP_STATE.totalEtapas = 2;
+    APP_STATE.dados = criarDadosAnexo();
+    APP_STATE.ultimoPdfBase64 = null;
+    APP_STATE.ultimoNomeArquivo = null;
+    document.getElementById('conteudoEtapaFormulario').replaceChildren();
+    document.getElementById('nomeArquivoGeradoBox').textContent = '';
+    document.getElementById('nomeArquivoInstrucao').textContent = '';
+    document.getElementById('btnBaixarNovamente').onclick = null;
+    exibirErro(null);
+  }
+
+  function reiniciarPreenchimento() {
+    limparDocumento();
+    APP_STATE.candidato = null;
+    voltarParaInicio();
+  }
+
+  function voltarParaListaAnexos() {
+    // O declarante do anexo V pode ser qualquer familiar.
+    const d = APP_STATE.dados;
+    if (APP_STATE.anexo === 'IV') {
+      APP_STATE.candidato = d.ehProprioCandidato === 'SIM'
+        ? { nome: d.nomeDeclarante, cpf: d.cpfDeclarante }
+        : { nome: d.nomeCandidato, cpf: d.cpfCandidato };
+    } else if (d.nome && d.cpf) {
+      APP_STATE.candidato = { nome: d.nome, cpf: d.cpf };
+    }
+    limparDocumento();
+    mostrarSecao('telaSelecaoAnexo');
+  }
+
+  // =========================================================================
+  // VALIDAÇÃO MATEMÁTICA DE CPF E UTILITÁRIOS
+  // =========================================================================
+  function validarCPF(cpfStr) {
+    const cpf = (cpfStr || '').replace(/\D/g, '');
+    if (cpf.length !== 11) return false;
+    if (/^(\d)\1{10}$/.test(cpf)) return false;
+
+    let soma = 0;
+    for (let i = 0; i < 9; i++) soma += parseInt(cpf.charAt(i), 10) * (10 - i);
+    let resto = (soma * 10) % 11;
+    if (resto === 10 || resto === 11) resto = 0;
+    if (resto !== parseInt(cpf.charAt(9), 10)) return false;
+
+    soma = 0;
+    for (let i = 0; i < 10; i++) soma += parseInt(cpf.charAt(i), 10) * (11 - i);
+    resto = (soma * 10) % 11;
+    if (resto === 10 || resto === 11) resto = 0;
+    return resto === parseInt(cpf.charAt(10), 10);
+  }
+
+  function aplicarMascarasNaTela() {
+    if (typeof IMask === 'undefined') return;
+
+    document.querySelectorAll('.mask-cpf').forEach(el => {
+      IMask(el, { mask: '000.000.000-00' });
+      el.addEventListener('blur', () => {
+        if (el.value.trim() !== '') {
+          if (validarCPF(el.value)) {
+            el.classList.remove('is-invalid');
+            el.classList.add('is-valid');
+          } else {
+            el.classList.remove('is-valid');
+            el.classList.add('is-invalid');
+          }
+        }
+      });
+    });
+
+    document.querySelectorAll('.mask-tel').forEach(el => {
+      IMask(el, {
+        mask: [
+          { mask: '(00) 0000-0000' },
+          { mask: '(00) 00000-0000' }
+        ]
+      });
+    });
+
+    document.querySelectorAll('.mask-uf').forEach(el => {
+      IMask(el, {
+        mask: 'aa',
+        prepare: str => str.toUpperCase()
+      });
+    });
+
+    document.querySelectorAll('.mask-mesano').forEach(el => {
+      IMask(el, { mask: '00/0000' });
+    });
+  }
+
+  function exibirErro(mensagem) {
+    const box = document.getElementById('alertaValidacao');
+    if (!mensagem) {
+      box.classList.add('d-none');
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = '<i class="bi bi-exclamation-triangle-fill me-1"></i> ' + mensagem;
+    box.classList.remove('d-none');
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // =========================================================================
+  // DEFINIÇÃO DAS ETAPAS POR ANEXO
+  // =========================================================================
+  const NOMES_ANEXOS = {
+    'I': 'Anexo I • Escola Pública',
+    'II': 'Anexo II • Socioeconômica',
+    'IV': 'Anexo IV • Renda Autônomo',
+    'V': 'Anexo V • Pessoa sem Renda',
+    'VI': 'Anexo VI • Étnico-Racial',
+    'VII': 'Anexo VII • Indígena',
+    'VIIA': 'Anexo VII-A • Quilombola',
+    'VIII': 'Anexo VIII • Memorial Indígena'
+  };
+
+  function abrirAnexo(codigoAnexo) {
+    if (APP_STATE.anexo && APP_STATE.anexo !== codigoAnexo) {
+      APP_STATE.dados = criarDadosAnexo();
+    }
+    APP_STATE.anexo = codigoAnexo;
+    APP_STATE.etapaAtual = 0;
+    APP_STATE.totalEtapas = (codigoAnexo === 'II' || codigoAnexo === 'VIII') ? 3 : 2;
+    exibirErro(null);
+    renderizarEtapa();
+    mostrarSecao('telaFormulario');
+  }
+
+  function atualizarBarraProgresso() {
+    const passo = APP_STATE.etapaAtual + 1;
+    const total = APP_STATE.totalEtapas;
+    const pct = Math.round((passo / total) * 100);
+
+    document.getElementById('labelPassoAtual').textContent = `Passo ${passo} de ${total}`;
+    document.getElementById('labelAnexoAtual').textContent = NOMES_ANEXOS[APP_STATE.anexo] || '';
+    document.getElementById('barraProgresso').style.width = pct + '%';
+
+    const btnAvancar = document.getElementById('btnAvancarEtapa');
+    if (passo === total) {
+      btnAvancar.innerHTML = '<i class="bi bi-file-earmark-pdf-fill"></i> Gerar PDF para Gov.Br';
+    } else {
+      btnAvancar.innerHTML = 'Continuar <i class="bi bi-arrow-right"></i>';
+    }
+  }
+
+  function renderizarEtapa() {
+    atualizarBarraProgresso();
+    exibirErro(null);
+    const container = document.getElementById('conteudoEtapaFormulario');
+    const a = APP_STATE.anexo;
+    const e = APP_STATE.etapaAtual;
+    const d = APP_STATE.dados;
+    const isTec = APP_STATE.nivel === 'TECNICO';
+    const etapaEnsino = isTec ? 'Ensino Fundamental' : 'Ensino Médio';
+
+    let html = '';
+
+    // -----------------------------------------------------------------------
+    // ANEXO I — ESCOLA PÚBLICA
+    // -----------------------------------------------------------------------
+    if (a === 'I') {
+      if (e === 0) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Dados do(a) Estudante e da Escola</h5>
+            <p class="small text-secondary mb-3">Esta declaração deve ser assinada pela Direção ou Secretaria da escola onde você concluiu o ${etapaEnsino}.</p>
+
+            <div class="mb-3">
+              <label class="form-label">Nome completo do(a) estudante *</label>
+              <input type="text" id="f_nome" class="form-control" placeholder="Digite sem abreviações" value="${d.nome || ''}">
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">CPF do(a) estudante *</label>
+              <input type="text" id="f_cpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpf || ''}">
+              <div class="invalid-feedback">CPF inválido. Confira os 11 números.</div>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">Nome completo da Escola Pública *</label>
+              <input type="text" id="f_nomeEscola" class="form-control" placeholder="Ex.: Escola Estadual..." value="${d.nomeEscola || ''}">
+            </div>
+
+            <div class="mb-0">
+              <label class="form-label">Endereço / Município da Escola *</label>
+              <input type="text" id="f_enderecoEscola" class="form-control" placeholder="Rua, nº, Bairro, Cidade/UF" value="${d.enderecoEscola || ''}">
+            </div>
+          </div>
+        `;
+      } else {
+        const blocoCampo = !isTec ? `
+          <div class="mb-3">
+            <label class="form-label">A escola é comunitária do campo conveniada com o poder público? *</label>
+            <span class="form-help">Conforme art. 1º da Lei nº 12.711/2012 (Edital nº 014/2026, item 7.4).</span>
+            <label class="radio-option-btn">
+              <input type="radio" name="f_escolaComunitariaCampo" value="NAO" ${(d.escolaComunitariaCampo !== 'SIM') ? 'checked' : ''}>
+              Não, é escola pública comum (municipal, estadual ou federal)
+            </label>
+            <label class="radio-option-btn">
+              <input type="radio" name="f_escolaComunitariaCampo" value="SIM" ${(d.escolaComunitariaCampo === 'SIM') ? 'checked' : ''}>
+              Sim, é escola comunitária do campo conveniada
+            </label>
+          </div>
+        ` : '';
+
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-3">Local e Data da Declaração</h5>
+            ${blocoCampo}
+            <div class="mb-3">
+              <label class="form-label">Cidade/UF de emissão *</label>
+              <input type="text" id="f_cidade" class="form-control" placeholder="Ex.: Uberlândia/MG" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data da declaração *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // ANEXO II — DECLARAÇÃO SOCIOECONÔMICA
+    // -----------------------------------------------------------------------
+    else if (a === 'II') {
+      if (e === 0) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Identificação do(a) Candidato(a)</h5>
+            <p class="small text-secondary mb-3">Obrigatório para cotas de baixa renda (<strong>LB_EP, LB_PPI, LB_Q e LB_PCD</strong>) quando não apresentar Folha Resumo do CadÚnico.</p>
+
+            <div class="mb-3">
+              <label class="form-label">Seu nome completo *</label>
+              <input type="text" id="f_nome" class="form-control" placeholder="Nome completo" value="${d.nome || ''}">
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">Seu CPF *</label>
+              <input type="text" id="f_cpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpf || ''}">
+              <div class="invalid-feedback">CPF inválido. Verifique os números digitados.</div>
+            </div>
+
+            <div class="mb-0">
+              <label class="form-label">Você tem menos de 18 anos hoje? *</label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="NAO" ${(d.menorIdade !== 'SIM') ? 'checked' : ''} onchange="toggleRespBox(false)">
+                Não, tenho 18 anos ou mais
+              </label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="SIM" ${(d.menorIdade === 'SIM') ? 'checked' : ''} onchange="toggleRespBox(true)">
+                Sim, sou menor de 18 anos (precisa assinatura do responsável)
+              </label>
+            </div>
+
+            <div id="boxResponsavelLegal" class="mt-3 pt-3 border-top ${d.menorIdade === 'SIM' ? '' : 'd-none'}">
+              <div class="mb-3">
+                <label class="form-label">Nome completo do(a) Responsável Legal *</label>
+                <input type="text" id="f_nomeResponsavel" class="form-control" value="${d.nomeResponsavel || ''}">
+              </div>
+              <div class="mb-0">
+                <label class="form-label">CPF do(a) Responsável Legal *</label>
+                <input type="text" id="f_cpfResponsavel" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpfResponsavel || ''}">
+                <div class="invalid-feedback">CPF do responsável inválido.</div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (e === 1) {
+        if (!d.membros[0].nome && d.nome) d.membros[0].nome = d.nome;
+
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Quem mora na sua casa?</h5>
+            <p class="small text-secondary mb-3">
+              Inclua <strong>você</strong> e todas as pessoas que moram na mesma residência (inclusive crianças e quem não tem renda). Informe o <strong>valor bruto</strong> (antes dos descontos).
+            </p>
+
+            <div id="listaMembrosContainer"></div>
+
+            <button type="button" class="btn btn-outline-success w-100 py-2 fw-bold rounded-3 mb-3" onclick="adicionarMembro()">
+              <i class="bi bi-person-plus-fill me-1"></i> + Adicionar outro morador da casa
+            </button>
+
+            <div class="mb-3">
+              <label class="form-label">Outros rendimentos da família (Aluguel/Arrendamento)</label>
+              <span class="form-help">Se não houver, deixe R$ 0,00.</span>
+              <input type="number" step="0.01" min="0" inputmode="decimal" id="f_outrosRendimentos" class="form-control" value="${d.outrosRendimentos || 0}" oninput="recalcularRendaFamilia()">
+            </div>
+
+            <div class="renda-resumo-box" id="boxResumoRenda">
+              <div class="d-flex justify-content-between small mb-1">
+                <span>Renda bruta total da família:</span>
+                <strong id="lblRendaTotal">R$ 0,00</strong>
+              </div>
+              <div class="d-flex justify-content-between small mb-1">
+                <span>Total de pessoas na casa:</span>
+                <strong id="lblTotalPessoas">1</strong>
+              </div>
+              <hr class="my-2">
+              <div class="d-flex justify-content-between align-items-center">
+                <span class="fw-bold">Renda por pessoa (per capita):</span>
+                <span class="fs-5 fw-bold text-success" id="lblRendaPerCapita">R$ 0,00</span>
+              </div>
+              <div id="avisoTetoRenda" class="small mt-2 d-none text-danger fw-semibold"></div>
+            </div>
+
+            <div class="alert alert-light border mt-3 mb-0 small text-secondary">
+              <strong><i class="bi bi-info-circle-fill text-success me-1"></i> Lembrete (Anexo III):</strong> Não entram no cálculo: Bolsa Família/auxílios do governo, auxílio-alimentação, auxílio-transporte e reembolsos.
+            </div>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-3">Local e Data da Declaração</h5>
+            <div class="mb-3">
+              <label class="form-label">Cidade/UF *</label>
+              <input type="text" id="f_cidade" class="form-control" placeholder="Ex.: Uberlândia/MG" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data da assinatura *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // ANEXO IV — RENDA PARA AUTÔNOMOS
+    // -----------------------------------------------------------------------
+    else if (a === 'IV') {
+      if (e === 0) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Dados do(a) Trabalhador(a) Autônomo(a)</h5>
+            <p class="small text-secondary mb-3">Preencha uma declaração para cada membro da família que trabalha por conta própria.</p>
+
+            <div class="mb-3">
+              <label class="form-label">Nome completo de quem trabalha como autônomo(a) *</label>
+              <input type="text" id="f_nomeDeclarante" class="form-control" value="${d.nomeDeclarante || ''}">
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">CPF do(a) declarante *</label>
+              <input type="text" id="f_cpfDeclarante" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpfDeclarante || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+
+            <div class="mb-0">
+              <label class="form-label">Essa declaração é do(a) próprio(a) candidato(a)? *</label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_ehProprioCandidato" value="SIM" ${(d.ehProprioCandidato !== 'NAO') ? 'checked' : ''} onchange="toggleBoxParente(false)">
+                Sim, sou o(a) próprio(a) candidato(a)
+              </label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_ehProprioCandidato" value="NAO" ${(d.ehProprioCandidato === 'NAO') ? 'checked' : ''} onchange="toggleBoxParente(true)">
+                Não, é um familiar (pai, mãe, cônjuge, irmão etc.)
+              </label>
+            </div>
+
+            <div id="boxDadosCandidatoIV" class="mt-3 pt-3 border-top ${d.ehProprioCandidato === 'NAO' ? '' : 'd-none'}">
+              <div class="mb-3">
+                <label class="form-label">Nome completo do(a) candidato(a) *</label>
+                <input type="text" id="f_nomeCandidato" class="form-control" value="${d.nomeCandidato || ''}">
+              </div>
+              <div class="mb-3">
+                <label class="form-label">CPF do(a) candidato(a) *</label>
+                <input type="text" id="f_cpfCandidato" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpfCandidato || ''}">
+                <div class="invalid-feedback">CPF do candidato inválido.</div>
+              </div>
+              <div class="mb-0">
+                <label class="form-label">Grau de parentesco com o(a) candidato(a) *</label>
+                <input type="text" id="f_parentesco" class="form-control" placeholder="Ex.: Mãe, Pai, Irmão(ã)" value="${d.parentesco || ''}">
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-3">Atividade e Rendimento Médio</h5>
+            <div class="mb-3">
+              <label class="form-label">Qual atividade autônoma exerce? *</label>
+              <input type="text" id="f_atividade" class="form-control" placeholder="Ex.: Manicure, Pedreiro, Motorista de aplicativo" value="${d.atividade || ''}">
+            </div>
+            <div class="row g-2 mb-3">
+              <div class="col-6">
+                <label class="form-label">Início (Mês/Ano) *</label>
+                <input type="text" id="f_periodoInicio" inputmode="numeric" class="form-control mask-mesano" placeholder="10/2026" value="${d.periodoInicio || '10/2026'}">
+              </div>
+              <div class="col-6">
+                <label class="form-label">Fim (Mês/Ano) *</label>
+                <input type="text" id="f_periodoFim" inputmode="numeric" class="form-control mask-mesano" placeholder="12/2026" value="${d.periodoFim || '12/2026'}">
+              </div>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Rendimento bruto médio mensal (R$) *</label>
+              <input type="number" step="0.01" min="0" inputmode="decimal" id="f_rendimentoMedio" class="form-control" placeholder="Ex.: 1400.00" value="${d.rendimentoMedio || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Valor por extenso *</label>
+              <input type="text" id="f_valorExtenso" class="form-control" placeholder="Ex.: mil e quatrocentos reais" value="${d.valorExtenso || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Cidade/UF *</label>
+              <input type="text" id="f_cidade" class="form-control" placeholder="Ex.: Uberlândia/MG" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data da declaração *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // ANEXO V — PESSOA SEM RENDA
+    // -----------------------------------------------------------------------
+    else if (a === 'V') {
+      if (e === 0) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Dados da Pessoa sem Renda</h5>
+            <p class="small text-secondary mb-3">Para cada integrante maior de idade do grupo familiar que não possui renda.</p>
+
+            <div class="mb-3">
+              <label class="form-label">Nome completo do(a) declarante *</label>
+              <input type="text" id="f_nomeDeclarante" class="form-control" value="${d.nomeDeclarante || ''}">
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">CPF do(a) declarante *</label>
+              <input type="text" id="f_cpfDeclarante" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpfDeclarante || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+
+            <div class="row g-2 mb-3">
+              <div class="col-6">
+                <label class="form-label">Período início *</label>
+                <input type="text" id="f_periodoInicio" inputmode="numeric" class="form-control mask-mesano" placeholder="10/2026" value="${d.periodoInicio || '10/2026'}">
+              </div>
+              <div class="col-6">
+                <label class="form-label">Período fim *</label>
+                <input type="text" id="f_periodoFim" inputmode="numeric" class="form-control mask-mesano" placeholder="12/2026" value="${d.periodoFim || '12/2026'}">
+              </div>
+            </div>
+
+            <div class="mb-0">
+              <label class="form-label">O(a) declarante tem menos de 18 anos? *</label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="NAO" ${(d.menorIdade !== 'SIM') ? 'checked' : ''} onchange="toggleRespBox(false)">
+                Não, tem 18 anos ou mais
+              </label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="SIM" ${(d.menorIdade === 'SIM') ? 'checked' : ''} onchange="toggleRespBox(true)">
+                Sim, é menor de 18 anos
+              </label>
+            </div>
+
+            <div id="boxResponsavelLegal" class="mt-3 pt-3 border-top ${d.menorIdade === 'SIM' ? '' : 'd-none'}">
+              <div class="mb-3">
+                <label class="form-label">Nome do(a) Responsável Legal *</label>
+                <input type="text" id="f_nomeResponsavel" class="form-control" value="${d.nomeResponsavel || ''}">
+              </div>
+              <div class="mb-0">
+                <label class="form-label">CPF do(a) Responsável Legal *</label>
+                <input type="text" id="f_cpfResponsavel" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpfResponsavel || ''}">
+                <div class="invalid-feedback">CPF inválido.</div>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        const opcoesMotivo = [
+          'Desemprego',
+          'Dedicação exclusiva aos estudos',
+          'Atividades domésticas não remuneradas',
+          'Condição de saúde que impossibilita o exercício de atividade remunerada',
+          'Outra situação'
+        ];
+        const radiosMotivo = opcoesMotivo.map(m => `
+          <label class="radio-option-btn">
+            <input type="radio" name="f_motivoAusencia" value="${m}" ${(d.motivoAusencia === m) ? 'checked' : ''} onchange="toggleOutraSituacao('${m}')">
+            ${m}
+          </label>
+        `).join('');
+
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-2">Motivo da Ausência de Renda *</h5>
+            ${radiosMotivo}
+
+            <div id="boxOutraSituacao" class="mb-3 ${d.motivoAusencia === 'Outra situação' ? '' : 'd-none'}">
+              <label class="form-label">Descreva a situação *</label>
+              <input type="text" id="f_outraSituacao" class="form-control" value="${d.outraSituacao || ''}">
+            </div>
+
+            <div class="mb-3 mt-3">
+              <label class="form-label">Cidade/UF *</label>
+              <input type="text" id="f_cidade" class="form-control" placeholder="Ex.: Uberlândia/MG" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data da declaração *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // ANEXO VI — AUTODECLARAÇÃO ÉTNICO-RACIAL
+    // -----------------------------------------------------------------------
+    else if (a === 'VI') {
+      if (e === 0) {
+        const racas = ['PRETO(A)', 'PARDO(A)', 'INDÍGENA', 'QUILOMBOLA'];
+        const radiosRaca = racas.map(r => `
+          <label class="radio-option-btn">
+            <input type="radio" name="f_autodeclaracao" value="${r}" ${(d.autodeclaracao === r) ? 'checked' : ''}>
+            ${r}
+          </label>
+        `).join('');
+
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Autodeclaração Étnico-Racial</h5>
+            <p class="small text-secondary mb-3">Selecione exatamente a opção correspondente ao grupo de cota em que você foi convocado(a).</p>
+
+            <div class="mb-3">
+              <label class="form-label">Seu nome completo *</label>
+              <input type="text" id="f_nome" class="form-control" value="${d.nome || ''}">
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">Seu CPF *</label>
+              <input type="text" id="f_cpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpf || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+
+            <div class="mb-0">
+              <label class="form-label">Como você se autodeclara? *</label>
+              ${radiosRaca}
+            </div>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-3">Responsável Legal e Local/Data</h5>
+
+            <div class="mb-3">
+              <label class="form-label">Você tem menos de 18 anos hoje? *</label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="NAO" ${(d.menorIdade !== 'SIM') ? 'checked' : ''} onchange="toggleRespBox(false)">
+                Não, tenho 18 anos ou mais
+              </label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="SIM" ${(d.menorIdade === 'SIM') ? 'checked' : ''} onchange="toggleRespBox(true)">
+                Sim, sou menor de 18 anos
+              </label>
+            </div>
+
+            <div id="boxResponsavelLegal" class="mb-3 pb-3 border-bottom ${d.menorIdade === 'SIM' ? '' : 'd-none'}">
+              <div class="mb-3">
+                <label class="form-label">Nome completo do(a) Responsável Legal *</label>
+                <input type="text" id="f_nomeResponsavel" class="form-control" value="${d.nomeResponsavel || ''}">
+              </div>
+              <div class="mb-0">
+                <label class="form-label">CPF do(a) Responsável Legal *</label>
+                <input type="text" id="f_cpfResponsavel" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpfResponsavel || ''}">
+                <div class="invalid-feedback">CPF inválido.</div>
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">Cidade/UF *</label>
+              <input type="text" id="f_cidade" class="form-control" placeholder="Ex.: Uberlândia/MG" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data da assinatura *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // ANEXO VII — PERTENCIMENTO INDÍGENA
+    // -----------------------------------------------------------------------
+    else if (a === 'VII') {
+      if (e === 0) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Identificação Indígena</h5>
+            <p class="small text-secondary mb-3">Necessário caso você não possua o Registro Administrativo de Nascimento de Indígena (RANI).</p>
+
+            <div class="mb-3">
+              <label class="form-label">Nome completo do(a) candidato(a) *</label>
+              <input type="text" id="f_nome" class="form-control" value="${d.nome || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">CPF do(a) candidato(a) *</label>
+              <input type="text" id="f_cpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpf || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Povo ou Etnia Indígena *</label>
+              <input type="text" id="f_povoEtnia" class="form-control" placeholder="Ex.: Pataxó, Xakriabá, Krenak..." value="${d.povoEtnia || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Nome da Comunidade Indígena *</label>
+              <input type="text" id="f_comunidade" class="form-control" value="${d.comunidade || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Município/UF da Comunidade *</label>
+              <input type="text" id="f_municipioComunidade" class="form-control" placeholder="Ex.: São João das Missões/MG" value="${d.municipioComunidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Nome da Associação ou Cabeçalho (opcional)</label>
+              <input type="text" id="f_cabecalhoComunidade" class="form-control" value="${d.cabecalhoComunidade || ''}">
+            </div>
+          </div>
+        `;
+      } else {
+        let blocoLiderancasForm = '';
+        if (isTec) {
+          blocoLiderancasForm = `<p class="small text-secondary mb-3">Conforme o Edital nº 015/2026 (Técnico Integrado), informe os dados das <strong>3 (três) lideranças</strong> que assinarão a declaração:</p>`;
+          for (let i = 0; i < 3; i++) {
+            const l = d.liderancas[i] || {};
+            blocoLiderancasForm += `
+              <div class="morador-card">
+                <h6 class="fw-bold text-success mb-2">Liderança ${i + 1}</h6>
+                <div class="mb-2">
+                  <label class="form-label">Nome completo *</label>
+                  <input type="text" id="f_lid_nome_${i}" class="form-control" value="${l.nome || ''}">
+                </div>
+                <div class="mb-2">
+                  <label class="form-label">CPF *</label>
+                  <input type="text" id="f_lid_cpf_${i}" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${l.cpf || ''}">
+                  <div class="invalid-feedback">CPF inválido.</div>
+                </div>
+                <div class="mb-2">
+                  <label class="form-label">Telefone *</label>
+                  <input type="text" id="f_lid_tel_${i}" inputmode="tel" class="form-control mask-tel" placeholder="(00) 00000-0000" value="${l.telefone || ''}">
+                </div>
+                <div class="mb-2">
+                  <label class="form-label">E-mail</label>
+                  <input type="email" id="f_lid_email_${i}" class="form-control" value="${l.email || ''}">
+                </div>
+                <div class="mb-0">
+                  <label class="form-label">Endereço *</label>
+                  <input type="text" id="f_lid_end_${i}" class="form-control" value="${l.endereco || ''}">
+                </div>
+              </div>
+            `;
+          }
+        } else {
+          blocoLiderancasForm = `
+            <p class="small text-secondary mb-3">Conforme o Edital nº 014/2026 (Graduação), informe os dados do(a) representante da associação ou liderança indígena:</p>
+            <div class="mb-3">
+              <label class="form-label">Nome completo da Liderança / Representante *</label>
+              <input type="text" id="f_liderNome" class="form-control" value="${d.liderNome || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">CPF da Liderança *</label>
+              <input type="text" id="f_liderCpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.liderCpf || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Telefone da Liderança *</label>
+              <input type="text" id="f_liderTelefone" inputmode="tel" class="form-control mask-tel" placeholder="(00) 00000-0000" value="${d.liderTelefone || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">E-mail da Liderança</label>
+              <input type="email" id="f_liderEmail" class="form-control" value="${d.liderEmail || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Endereço da Liderança *</label>
+              <input type="text" id="f_liderEndereco" class="form-control" value="${d.liderEndereco || ''}">
+            </div>
+          `;
+        }
+
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-2">Dados da(s) Liderança(s) e Data</h5>
+            ${blocoLiderancasForm}
+            <div class="mb-3 mt-3">
+              <label class="form-label">Cidade/UF de emissão *</label>
+              <input type="text" id="f_cidade" class="form-control" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data da declaração *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // ANEXO VII-A — PERTENCIMENTO QUILOMBOLA
+    // -----------------------------------------------------------------------
+    else if (a === 'VIIA') {
+      if (e === 0) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Dados do(a) Candidato(a) e Quilombo</h5>
+            <p class="small text-secondary mb-3">Necessário caso não apresente certidão emitida diretamente pela Fundação Palmares.</p>
+
+            <div class="mb-3">
+              <label class="form-label">Nome completo do(a) candidato(a) *</label>
+              <input type="text" id="f_nome" class="form-control" value="${d.nome || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">CPF do(a) candidato(a) *</label>
+              <input type="text" id="f_cpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpf || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Nome da Comunidade Remanescente de Quilombo *</label>
+              <input type="text" id="f_nomeQuilombo" class="form-control" value="${d.nomeQuilombo || ''}">
+            </div>
+            <div class="row g-2 mb-0">
+              <div class="col-8">
+                <label class="form-label">Município do Quilombo *</label>
+                <input type="text" id="f_municipioQuilombo" class="form-control" value="${d.municipioQuilombo || ''}">
+              </div>
+              <div class="col-4">
+                <label class="form-label">UF *</label>
+                <input type="text" id="f_ufQuilombo" class="form-control mask-uf" placeholder="MG" value="${d.ufQuilombo || ''}">
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-3">Dados da Liderança Quilombola</h5>
+            <div class="mb-3">
+              <label class="form-label">Nome completo da Liderança / Responsável *</label>
+              <input type="text" id="f_liderNome" class="form-control" value="${d.liderNome || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">CPF da Liderança *</label>
+              <input type="text" id="f_liderCpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.liderCpf || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Telefone e/ou E-mail da Liderança *</label>
+              <input type="text" id="f_contatoLider" class="form-control" placeholder="(00) 00000-0000 / email@..." value="${d.contatoLider || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Cidade/UF de assinatura *</label>
+              <input type="text" id="f_cidade" class="form-control" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data da declaração *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // ANEXO VIII — MEMORIAL DESCRITIVO INDÍGENA
+    // -----------------------------------------------------------------------
+    else if (a === 'VIII') {
+      if (e === 0) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Identificação do(a) Candidato(a) Indígena</h5>
+            <p class="small text-secondary mb-3">O Memorial Descritivo é obrigatório para todos(as) os(as) candidatos(as) autodeclarados(as) indígenas.</p>
+
+            <div class="mb-3">
+              <label class="form-label">Seu nome completo *</label>
+              <input type="text" id="f_nome" class="form-control" value="${d.nome || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Seu CPF *</label>
+              <input type="text" id="f_cpf" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpf || ''}">
+              <div class="invalid-feedback">CPF inválido.</div>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Povo ou Etnia Indígena à qual pertence *</label>
+              <input type="text" id="f_povoEtnia" class="form-control" value="${d.povoEtnia || ''}">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Comunidade indígena de referência (se aplicável)</label>
+              <input type="text" id="f_comunidade" class="form-control" value="${d.comunidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Município e Estado da comunidade de referência</label>
+              <input type="text" id="f_municipioComunidade" class="form-control" value="${d.municipioComunidade || ''}">
+            </div>
+          </div>
+        `;
+      } else if (e === 1) {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-1">Seu Relato de Pertencimento Indígena</h5>
+            <p class="small text-secondary mb-2">
+              Escreva em <strong>primeira pessoa ("Eu...")</strong> relatando sua história, vínculos familiares, culturais e comunitários. O edital exige extensão mínima de <strong>1 lauda</strong> (aprox. 1.500 caracteres).
+            </p>
+
+            <div class="mb-2">
+              <textarea id="f_relato" rows="10" class="form-control" placeholder="Conte aqui sua trajetória, origem familiar, relação com seu povo/comunidade e vivências..." oninput="atualizarContadorLauda()">${d.relato || ''}</textarea>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center small mb-1">
+              <span id="lblStatusLauda" class="fw-bold text-warning">Faltam caracteres para completar 1 lauda</span>
+              <span id="lblContagemChars" class="text-muted">0 / 1500</span>
+            </div>
+            <div class="step-pill mb-2">
+              <div class="step-pill-bar bg-warning" id="barraLauda" style="width: 0%;"></div>
+            </div>
+            <p class="small text-muted mb-0">
+              <em>Nota: Não falar língua indígena ou residir fora de território indígena não impede o deferimento.</em>
+            </p>
+          </div>
+        `;
+      } else {
+        html = `
+          <div class="form-section-card">
+            <h5 class="fw-bold text-success mb-3">Finalização e Assinatura</h5>
+
+            <div class="mb-3">
+              <label class="form-label">Você tem menos de 18 anos hoje? *</label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="NAO" ${(d.menorIdade !== 'SIM') ? 'checked' : ''} onchange="toggleRespBox(false)">
+                Não, tenho 18 anos ou mais
+              </label>
+              <label class="radio-option-btn">
+                <input type="radio" name="f_menorIdade" value="SIM" ${(d.menorIdade === 'SIM') ? 'checked' : ''} onchange="toggleRespBox(true)">
+                Sim, sou menor de 18 anos
+              </label>
+            </div>
+
+            <div id="boxResponsavelLegal" class="mb-3 pb-3 border-bottom ${d.menorIdade === 'SIM' ? '' : 'd-none'}">
+              <div class="mb-3">
+                <label class="form-label">Nome completo do(a) Responsável Legal *</label>
+                <input type="text" id="f_nomeResponsavel" class="form-control" value="${d.nomeResponsavel || ''}">
+              </div>
+              <div class="mb-0">
+                <label class="form-label">CPF do(a) Responsável Legal *</label>
+                <input type="text" id="f_cpfResponsavel" inputmode="numeric" class="form-control mask-cpf" placeholder="000.000.000-00" value="${d.cpfResponsavel || ''}">
+                <div class="invalid-feedback">CPF inválido.</div>
+              </div>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label">Município/UF *</label>
+              <input type="text" id="f_cidade" class="form-control" placeholder="Ex.: Uberlândia/MG" value="${d.cidade || ''}">
+            </div>
+            <div class="mb-0">
+              <label class="form-label">Data *</label>
+              <input type="date" id="f_dataAssinatura" class="form-control" value="${d.dataAssinatura || '2027-01-08'}">
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    container.innerHTML = html;
+    // Reaproveita apenas a identificação do candidato, sem preencher dados de terceiros.
+    if (e === 0 && APP_STATE.candidato) {
+      const nome = document.getElementById('f_nome') || document.getElementById('f_nomeCandidato');
+      const cpf = document.getElementById('f_cpf') || document.getElementById('f_cpfCandidato');
+      if (nome && !nome.value) nome.value = APP_STATE.candidato.nome;
+      if (cpf && !cpf.value) cpf.value = APP_STATE.candidato.cpf;
+    }
+    aplicarMascarasNaTela();
+
+    if (a === 'II' && e === 1) {
+      renderizarListaMembros();
+      recalcularRendaFamilia();
+    }
+    if (a === 'VIII' && e === 1) {
+      atualizarContadorLauda();
+    }
+  }
+
+  // =========================================================================
+  // FUNÇÕES AUXILIARES DOS FORMULÁRIOS DINÂMICOS
+  // =========================================================================
+  function toggleRespBox(mostrar) {
+    const box = document.getElementById('boxResponsavelLegal');
+    if (box) box.classList.toggle('d-none', !mostrar);
+  }
+
+  function toggleBoxParente(mostrar) {
+    const box = document.getElementById('boxDadosCandidatoIV');
+    if (box) box.classList.toggle('d-none', !mostrar);
+  }
+
+  function toggleOutraSituacao(valor) {
+    const box = document.getElementById('boxOutraSituacao');
+    if (box) box.classList.toggle('d-none', valor !== 'Outra situação');
+  }
+
+  function atualizarContadorLauda() {
+    const txt = (document.getElementById('f_relato')?.value || '').trim();
+    const len = txt.length;
+    const minLauda = 1500;
+    const pct = Math.min(100, Math.round((len / minLauda) * 100));
+
+    document.getElementById('lblContagemChars').textContent = `${len} / ${minLauda}`;
+    const barra = document.getElementById('barraLauda');
+    const lbl = document.getElementById('lblStatusLauda');
+    barra.style.width = pct + '%';
+
+    if (len >= minLauda) {
+      barra.classList.remove('bg-warning');
+      barra.classList.add('bg-success');
+      lbl.classList.remove('text-warning');
+      lbl.classList.add('text-success');
+      lbl.textContent = 'Extensão mínima de 1 lauda atingida!';
+    } else {
+      barra.classList.remove('bg-success');
+      barra.classList.add('bg-warning');
+      lbl.classList.remove('text-success');
+      lbl.classList.add('text-warning');
+      lbl.textContent = `Faltam cerca de ${minLauda - len} caracteres para 1 lauda`;
+    }
+  }
+
+  // Composição Familiar (Anexo II)
+  function renderizarListaMembros() {
+    const container = document.getElementById('listaMembrosContainer');
+    if (!container) return;
+
+    container.innerHTML = APP_STATE.dados.membros.map((m, idx) => `
+      <div class="morador-card">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="fw-bold text-success">${idx === 0 ? '1. Você (Candidato/a)' : `${idx + 1}. Morador(a) da casa`}</span>
+          ${idx > 0 ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="removerMembro(${idx})"><i class="bi bi-trash"></i> Remover</button>` : ''}
+        </div>
+        <div class="mb-2">
+          <label class="form-label">Nome completo *</label>
+          <input type="text" class="form-control" value="${m.nome || ''}" oninput="atualizarMembro(${idx}, 'nome', this.value)">
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-4">
+            <label class="form-label">Idade *</label>
+            <input type="number" min="0" max="120" inputmode="numeric" class="form-control" value="${m.idade || ''}" oninput="atualizarMembro(${idx}, 'idade', this.value)">
+          </div>
+          <div class="col-8">
+            <label class="form-label">Parentesco *</label>
+            <input type="text" class="form-control" ${idx === 0 ? 'readonly' : ''} placeholder="Ex.: Mãe, Pai, Irmão" value="${idx === 0 ? 'Candidato(a)' : (m.parentesco || '')}" oninput="atualizarMembro(${idx}, 'parentesco', this.value)">
+          </div>
+        </div>
+        <div class="row g-2">
+          <div class="col-7">
+            <label class="form-label">Ocupação / Trabalho *</label>
+            <input type="text" class="form-control" placeholder="Ex.: Estudante, Assalariado" value="${m.ocupacao || ''}" oninput="atualizarMembro(${idx}, 'ocupacao', this.value)">
+          </div>
+          <div class="col-5">
+            <label class="form-label">Renda Bruta (R$) *</label>
+            <input type="number" step="0.01" min="0" inputmode="decimal" class="form-control" placeholder="0.00" value="${m.rendimento || ''}" oninput="atualizarMembro(${idx}, 'rendimento', this.value)">
+          </div>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function atualizarMembro(idx, campo, valor) {
+    APP_STATE.dados.membros[idx][campo] = campo === 'rendimento' ? (parseFloat(valor) || 0) : valor;
+    if (campo === 'rendimento') recalcularRendaFamilia();
+  }
+
+  function adicionarMembro() {
+    APP_STATE.dados.membros.push({ nome: '', idade: '', parentesco: '', ocupacao: '', rendimento: 0 });
+    renderizarListaMembros();
+    recalcularRendaFamilia();
+  }
+
+  function removerMembro(idx) {
+    APP_STATE.dados.membros.splice(idx, 1);
+    renderizarListaMembros();
+    recalcularRendaFamilia();
+  }
+
+  function formatarBRL(v) {
+    return 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  function recalcularRendaFamilia() {
+    const soma = APP_STATE.dados.membros.reduce((acc, m) => acc + (Number(m.rendimento) || 0), 0);
+    const outros = parseFloat(document.getElementById('f_outrosRendimentos')?.value) || 0;
+    APP_STATE.dados.outrosRendimentos = outros;
+
+    const total = soma + outros;
+    const qtd = APP_STATE.dados.membros.length || 1;
+    const perCapita = total / qtd;
+
+    document.getElementById('lblRendaTotal').textContent = formatarBRL(total);
+    document.getElementById('lblTotalPessoas').textContent = qtd;
+    const lblPC = document.getElementById('lblRendaPerCapita');
+    lblPC.textContent = formatarBRL(perCapita);
+
+    const box = document.getElementById('boxResumoRenda');
+    const aviso = document.getElementById('avisoTetoRenda');
+
+    if (perCapita > SALARIO_MINIMO_REF) {
+      box.classList.add('alerta-teto');
+      lblPC.classList.remove('text-success');
+      lblPC.classList.add('text-danger');
+      aviso.classList.remove('d-none');
+      aviso.innerHTML = `<i class="bi bi-exclamation-octagon-fill me-1"></i> Atenção: A renda per capita calculada (${formatarBRL(perCapita)}) ultrapassa o limite de 1 salário mínimo (${formatarBRL(SALARIO_MINIMO_REF)}) exigido para as vagas de baixa renda (grupos LB). Confira se incluiu todos os moradores da casa ou se digitou o valor mensal correto.`;
+    } else {
+      box.classList.remove('alerta-teto');
+      lblPC.classList.remove('text-danger');
+      lblPC.classList.add('text-success');
+      aviso.classList.add('d-none');
+    }
+  }
+
+  // =========================================================================
+  // CAPTURA E VALIDAÇÃO RIGOROSA POR ETAPA (BLOQUEIA DADOS INCORRETOS)
+  // =========================================================================
+  function capturarEValidarEtapa() {
+    const a = APP_STATE.anexo;
+    const e = APP_STATE.etapaAtual;
+    const d = APP_STATE.dados;
+    const isTec = APP_STATE.nivel === 'TECNICO';
+
+    const val = id => (document.getElementById(id)?.value || '').trim();
+    const radio = name => document.querySelector(`input[name="${name}"]:checked`)?.value || '';
+
+    // ANEXO I
+    if (a === 'I') {
+      if (e === 0) {
+        d.nome = val('f_nome');
+        d.cpf = val('f_cpf');
+        d.nomeEscola = val('f_nomeEscola');
+        d.enderecoEscola = val('f_enderecoEscola');
+
+        if (d.nome.split(/\s+/).length < 2) return 'Informe o nome completo do(a) estudante (nome e sobrenome).';
+        if (!validarCPF(d.cpf)) return 'Informe um CPF válido com 11 dígitos.';
+        if (!d.nomeEscola) return 'Informe o nome completo da escola.';
+        if (!d.enderecoEscola) return 'Informe o endereço e município da escola.';
+      } else {
+        if (!isTec) d.escolaComunitariaCampo = radio('f_escolaComunitariaCampo');
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+        if (!d.cidade) return 'Informe a cidade/UF de emissão.';
+        if (!d.dataAssinatura) return 'Selecione a data da declaração.';
+      }
+    }
+
+    // ANEXO II
+    else if (a === 'II') {
+      if (e === 0) {
+        d.nome = val('f_nome');
+        d.cpf = val('f_cpf');
+        d.menorIdade = radio('f_menorIdade');
+        d.nomeResponsavel = val('f_nomeResponsavel');
+        d.cpfResponsavel = val('f_cpfResponsavel');
+
+        if (d.nome.split(/\s+/).length < 2) return 'Informe seu nome completo (nome e sobrenome).';
+        if (!validarCPF(d.cpf)) return 'Informe um CPF válido para o(a) candidato(a).';
+        if (d.menorIdade === 'SIM') {
+          if (d.nomeResponsavel.split(/\s+/).length < 2) return 'Informe o nome completo do(a) responsável legal.';
+          if (!validarCPF(d.cpfResponsavel)) return 'Informe um CPF válido para o(a) responsável legal.';
+        }
+      } else if (e === 1) {
+        if (!d.membros || d.membros.length === 0) return 'Adicione pelo menos o(a) candidato(a) na composição familiar.';
+        for (let i = 0; i < d.membros.length; i++) {
+          const m = d.membros[i];
+          if (!(m.nome || '').trim()) return `Informe o nome completo do morador ${i + 1}.`;
+          if (m.idade === '' || Number(m.idade) < 0) return `Informe a idade válida do morador ${i + 1}.`;
+          if (i > 0 && !(m.parentesco || '').trim()) return `Informe o parentesco do morador ${i + 1}.`;
+          if (!(m.ocupacao || '').trim()) return `Informe a ocupação/atividade do morador ${i + 1} (ex.: Estudante, Desempregado).`;
+        }
+      } else {
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+        if (!d.cidade) return 'Informe a cidade/UF.';
+        if (!d.dataAssinatura) return 'Selecione a data da assinatura.';
+      }
+    }
+
+    // ANEXO IV
+    else if (a === 'IV') {
+      if (e === 0) {
+        d.nomeDeclarante = val('f_nomeDeclarante');
+        d.cpfDeclarante = val('f_cpfDeclarante');
+        d.ehProprioCandidato = radio('f_ehProprioCandidato');
+        const familiar = d.ehProprioCandidato === 'NAO';
+        d.nomeCandidato = familiar ? val('f_nomeCandidato') : '';
+        d.cpfCandidato = familiar ? val('f_cpfCandidato') : '';
+        d.parentesco = familiar ? val('f_parentesco') : '';
+
+        if (d.nomeDeclarante.split(/\s+/).length < 2) return 'Informe o nome completo de quem exerce a atividade autônoma.';
+        if (!validarCPF(d.cpfDeclarante)) return 'Informe um CPF válido para o(a) declarante.';
+        if (familiar) {
+          if (d.nomeCandidato.split(/\s+/).length < 2) return 'Informe o nome completo do(a) candidato(a).';
+          if (!validarCPF(d.cpfCandidato)) return 'Informe um CPF válido para o(a) candidato(a).';
+          if (!d.parentesco) return 'Informe o grau de parentesco com o(a) candidato(a).';
+        }
+      } else {
+        d.atividade = val('f_atividade');
+        d.periodoInicio = val('f_periodoInicio');
+        d.periodoFim = val('f_periodoFim');
+        d.rendimentoMedio = parseFloat(val('f_rendimentoMedio'));
+        d.valorExtenso = val('f_valorExtenso');
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+
+        if (!d.atividade) return 'Informe a atividade exercida como autônomo(a).';
+        if (d.periodoInicio.length < 7 || d.periodoFim.length < 7) return 'Informe o período inicial e final no formato MM/AAAA.';
+        if (isNaN(d.rendimentoMedio) || d.rendimentoMedio <= 0) return 'Informe um rendimento bruto médio mensal maior que zero.';
+        if (!d.valorExtenso) return 'Escreva o valor do rendimento por extenso.';
+        if (!d.cidade) return 'Informe a cidade/UF.';
+        if (!d.dataAssinatura) return 'Selecione a data da declaração.';
+      }
+    }
+
+    // ANEXO V
+    else if (a === 'V') {
+      if (e === 0) {
+        d.nomeDeclarante = val('f_nomeDeclarante');
+        d.cpfDeclarante = val('f_cpfDeclarante');
+        d.periodoInicio = val('f_periodoInicio');
+        d.periodoFim = val('f_periodoFim');
+        d.menorIdade = radio('f_menorIdade');
+        d.nomeResponsavel = val('f_nomeResponsavel');
+        d.cpfResponsavel = val('f_cpfResponsavel');
+
+        if (d.nomeDeclarante.split(/\s+/).length < 2) return 'Informe o nome completo do(a) declarante.';
+        if (!validarCPF(d.cpfDeclarante)) return 'Informe um CPF válido para o(a) declarante.';
+        if (d.periodoInicio.length < 7 || d.periodoFim.length < 7) return 'Informe o período no formato MM/AAAA.';
+        if (d.menorIdade === 'SIM') {
+          if (d.nomeResponsavel.split(/\s+/).length < 2) return 'Informe o nome completo do(a) responsável legal.';
+          if (!validarCPF(d.cpfResponsavel)) return 'Informe um CPF válido para o(a) responsável legal.';
+        }
+      } else {
+        d.motivoAusencia = radio('f_motivoAusencia');
+        d.outraSituacao = val('f_outraSituacao');
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+
+        if (!d.motivoAusencia) return 'Selecione o motivo da ausência de renda.';
+        if (d.motivoAusencia === 'Outra situação' && !d.outraSituacao) return 'Descreva qual é a outra situação.';
+        if (!d.cidade) return 'Informe a cidade/UF.';
+        if (!d.dataAssinatura) return 'Selecione a data da declaração.';
+      }
+    }
+
+    // ANEXO VI
+    else if (a === 'VI') {
+      if (e === 0) {
+        d.nome = val('f_nome');
+        d.cpf = val('f_cpf');
+        d.autodeclaracao = radio('f_autodeclaracao');
+
+        if (d.nome.split(/\s+/).length < 2) return 'Informe seu nome completo.';
+        if (!validarCPF(d.cpf)) return 'Informe um CPF válido.';
+        if (!d.autodeclaracao) return 'Selecione uma opção de autodeclaração étnico-racial.';
+      } else {
+        d.menorIdade = radio('f_menorIdade');
+        d.nomeResponsavel = val('f_nomeResponsavel');
+        d.cpfResponsavel = val('f_cpfResponsavel');
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+
+        if (d.menorIdade === 'SIM') {
+          if (d.nomeResponsavel.split(/\s+/).length < 2) return 'Informe o nome completo do(a) responsável legal.';
+          if (!validarCPF(d.cpfResponsavel)) return 'Informe um CPF válido para o(a) responsável legal.';
+        }
+        if (!d.cidade) return 'Informe a cidade/UF.';
+        if (!d.dataAssinatura) return 'Selecione a data.';
+      }
+    }
+
+    // ANEXO VII
+    else if (a === 'VII') {
+      if (e === 0) {
+        d.nome = val('f_nome');
+        d.cpf = val('f_cpf');
+        d.povoEtnia = val('f_povoEtnia');
+        d.comunidade = val('f_comunidade');
+        d.municipioComunidade = val('f_municipioComunidade');
+        d.cabecalhoComunidade = val('f_cabecalhoComunidade');
+
+        if (d.nome.split(/\s+/).length < 2) return 'Informe o nome completo do(a) candidato(a).';
+        if (!validarCPF(d.cpf)) return 'Informe um CPF válido para o(a) candidato(a).';
+        if (!d.povoEtnia) return 'Informe o povo ou etnia indígena.';
+        if (!d.comunidade) return 'Informe o nome da comunidade indígena.';
+        if (!d.municipioComunidade) return 'Informe o município/UF da comunidade.';
+      } else {
+        if (isTec) {
+          for (let i = 0; i < 3; i++) {
+            const ln = val(`f_lid_nome_${i}`);
+            const lc = val(`f_lid_cpf_${i}`);
+            const lt = val(`f_lid_tel_${i}`);
+            const le = val(`f_lid_email_${i}`);
+            const lend = val(`f_lid_end_${i}`);
+
+            if (ln.split(/\s+/).length < 2) return `Informe o nome completo da Liderança ${i + 1}.`;
+            if (!validarCPF(lc)) return `Informe um CPF válido para a Liderança ${i + 1}.`;
+            if (!lt) return `Informe o telefone da Liderança ${i + 1}.`;
+            if (!lend) return `Informe o endereço da Liderança ${i + 1}.`;
+
+            d.liderancas[i] = { nome: ln, cpf: lc, telefone: lt, email: le, endereco: lend };
+          }
+        } else {
+          d.liderNome = val('f_liderNome');
+          d.liderCpf = val('f_liderCpf');
+          d.liderTelefone = val('f_liderTelefone');
+          d.liderEmail = val('f_liderEmail');
+          d.liderEndereco = val('f_liderEndereco');
+
+          if (d.liderNome.split(/\s+/).length < 2) return 'Informe o nome completo da liderança ou representante.';
+          if (!validarCPF(d.liderCpf)) return 'Informe um CPF válido para a liderança.';
+          if (!d.liderTelefone) return 'Informe o telefone da liderança.';
+          if (!d.liderEndereco) return 'Informe o endereço da liderança.';
+        }
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+        if (!d.cidade) return 'Informe a cidade/UF de emissão.';
+        if (!d.dataAssinatura) return 'Selecione a data da declaração.';
+      }
+    }
+
+    // ANEXO VII-A
+    else if (a === 'VIIA') {
+      if (e === 0) {
+        d.nome = val('f_nome');
+        d.cpf = val('f_cpf');
+        d.nomeQuilombo = val('f_nomeQuilombo');
+        d.municipioQuilombo = val('f_municipioQuilombo');
+        d.ufQuilombo = val('f_ufQuilombo').toUpperCase();
+
+        if (d.nome.split(/\s+/).length < 2) return 'Informe o nome completo do(a) candidato(a).';
+        if (!validarCPF(d.cpf)) return 'Informe um CPF válido para o(a) candidato(a).';
+        if (!d.nomeQuilombo) return 'Informe o nome da comunidade remanescente de quilombo.';
+        if (!d.municipioQuilombo) return 'Informe o município do quilombo.';
+        if (d.ufQuilombo.length !== 2) return 'Informe a sigla da UF com 2 letras (ex.: MG).';
+      } else {
+        d.liderNome = val('f_liderNome');
+        d.liderCpf = val('f_liderCpf');
+        d.contatoLider = val('f_contatoLider');
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+
+        if (d.liderNome.split(/\s+/).length < 2) return 'Informe o nome completo da liderança quilombola.';
+        if (!validarCPF(d.liderCpf)) return 'Informe um CPF válido para a liderança.';
+        if (!d.contatoLider) return 'Informe telefone e/ou e-mail para contato da liderança.';
+        if (!d.cidade) return 'Informe a cidade/UF.';
+        if (!d.dataAssinatura) return 'Selecione a data da declaração.';
+      }
+    }
+
+    // ANEXO VIII
+    else if (a === 'VIII') {
+      if (e === 0) {
+        d.nome = val('f_nome');
+        d.cpf = val('f_cpf');
+        d.povoEtnia = val('f_povoEtnia');
+        d.comunidade = val('f_comunidade');
+        d.municipioComunidade = val('f_municipioComunidade');
+
+        if (d.nome.split(/\s+/).length < 2) return 'Informe seu nome completo.';
+        if (!validarCPF(d.cpf)) return 'Informe um CPF válido.';
+        if (!d.povoEtnia) return 'Informe o povo ou etnia indígena à qual pertence.';
+      } else if (e === 1) {
+        d.relato = val('f_relato');
+        if (d.relato.length < 1500) {
+          return `Seu relato possui ${d.relato.length} caracteres. O edital exige extensão mínima de 1 lauda (pelo menos 1.500 caracteres).`;
+        }
+      } else {
+        d.menorIdade = radio('f_menorIdade');
+        d.nomeResponsavel = val('f_nomeResponsavel');
+        d.cpfResponsavel = val('f_cpfResponsavel');
+        d.cidade = val('f_cidade');
+        d.dataAssinatura = val('f_dataAssinatura');
+
+        if (d.menorIdade === 'SIM') {
+          if (d.nomeResponsavel.split(/\s+/).length < 2) return 'Informe o nome completo do(a) responsável legal.';
+          if (!validarCPF(d.cpfResponsavel)) return 'Informe um CPF válido para o(a) responsável legal.';
+        }
+        if (!d.cidade) return 'Informe o município/UF.';
+        if (!d.dataAssinatura) return 'Selecione a data.';
+      }
+    }
+
+    return null;
+  }
+
+  function etapaAnterior() {
+    if (APP_STATE.etapaAtual > 0) {
+      APP_STATE.etapaAtual--;
+      renderizarEtapa();
+    } else {
+      mostrarSecao('telaSelecaoAnexo');
+    }
+  }
+
+  function proximaEtapa() {
+    const erro = capturarEValidarEtapa();
+    if (erro) {
+      exibirErro(erro);
+      return;
+    }
+
+    if (APP_STATE.etapaAtual < APP_STATE.totalEtapas - 1) {
+      APP_STATE.etapaAtual++;
+      renderizarEtapa();
+    } else {
+      solicitarGeracaoPdf();
+    }
+  }
+
+  // =========================================================================
+  // COMUNICAÇÃO COM GOOGLE APPS SCRIPT E DOWNLOAD NATIVO NO CELULAR
+  // =========================================================================
+  function dispararDownloadBase64(base64Data, nomeArquivo) {
+    const byteCharacters = atob(base64Data);
+    const byteNumbers = new Array(byteCharacters.length);
+    for (let i = 0; i < byteCharacters.length; i++) {
+      byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+    const byteArray = new Uint8Array(byteNumbers);
+    const blob = new Blob([byteArray], { type: 'application/pdf' });
+
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = nomeArquivo;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+  }
+
+  function solicitarGeracaoPdf() {
+    document.getElementById('loadingOverlay').style.display = 'flex';
+    document.getElementById('btnAvancarEtapa').disabled = true;
+
+    const payload = {
+      nivel: APP_STATE.nivel,
+      anexo: APP_STATE.anexo,
+      dados: APP_STATE.dados
+    };
+
+    google.script.run
+      .withSuccessHandler(res => {
+        document.getElementById('loadingOverlay').style.display = 'none';
+        document.getElementById('btnAvancarEtapa').disabled = false;
+
+        if (!res || !res.sucesso) {
+          exibirErro((res && res.erro) || 'Não foi possível gerar o PDF. Tente novamente.');
+          return;
+        }
+
+        APP_STATE.ultimoPdfBase64 = res.base64;
+        APP_STATE.ultimoNomeArquivo = res.nomeArquivo;
+
+        document.getElementById('nomeArquivoGeradoBox').textContent = res.nomeArquivo;
+        document.getElementById('nomeArquivoInstrucao').textContent = res.nomeArquivo;
+        document.getElementById('btnBaixarNovamente').onclick = () => {
+          dispararDownloadBase64(APP_STATE.ultimoPdfBase64, APP_STATE.ultimoNomeArquivo);
+        };
+
+        dispararDownloadBase64(res.base64, res.nomeArquivo);
+        mostrarSecao('telaSucesso');
+      })
+      .withFailureHandler(err => {
+        document.getElementById('loadingOverlay').style.display = 'none';
+        document.getElementById('btnAvancarEtapa').disabled = false;
+        exibirErro('Falha de conexão com o servidor do IFTM: ' + (err.message || err));
+      })
+      .gerarPdfAnexo(payload);
+  }
+</script>

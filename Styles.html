@@ -1,0 +1,330 @@
+<style>
+  :root {
+    --iftm-verde: #1b5e20;
+    --iftm-verde-escuro: #103e14;
+    --iftm-verde-claro: #e8f5e9;
+    --iftm-vermelho: #c62828;
+    --bg-app: #f4f6f8;
+    --texto-principal: #1f2937;
+    --texto-secundario: #4b5563;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--bg-app);
+    color: var(--texto-principal);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+    margin: 0;
+    padding-bottom: 96px; /* espaço seguro para barra inferior fixa */
+  }
+
+  /* Barra Superior Institucional */
+  .topbar-iftm {
+    background: linear-gradient(135deg, var(--iftm-verde-escuro) 0%, var(--iftm-verde) 100%);
+    color: #ffffff;
+    padding: 14px 16px;
+    position: sticky;
+    top: 0;
+    z-index: 1020;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.14);
+  }
+
+  .topbar-badge {
+    background-color: rgba(255,255,255,0.18);
+    border-radius: 6px;
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    padding: 2px 8px;
+    text-transform: uppercase;
+  }
+
+  .topbar-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    margin: 4px 0 0 0;
+    line-height: 1.25;
+  }
+
+  .topbar-sub {
+    font-size: 0.8rem;
+    opacity: 0.9;
+    margin: 0;
+  }
+
+  /* Container centralizado para mobile e desktop */
+  .app-container {
+    max-width: 620px;
+    margin: 0 auto;
+    padding: 16px;
+  }
+
+  /* Card de Boas-vindas */
+  .welcome-card {
+    background: #ffffff;
+    border-left: 5px solid var(--iftm-verde);
+    border-radius: 14px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+    padding: 18px;
+    margin-bottom: 18px;
+  }
+
+  .welcome-title {
+    color: var(--iftm-verde);
+    font-size: 1.2rem;
+    font-weight: 800;
+    margin-bottom: 8px;
+  }
+
+  .benefit-pill {
+    background: var(--iftm-verde-claro);
+    border-radius: 10px;
+    color: var(--iftm-verde-escuro);
+    font-size: 0.88rem;
+    padding: 10px 12px;
+    margin-top: 10px;
+  }
+
+  /* Cards de Seleção (Processo e Anexos) */
+  .choice-card {
+    background: #ffffff;
+    border: 2px solid #e5e7eb;
+    border-radius: 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 16px;
+    margin-bottom: 12px;
+    transition: all 0.18s ease;
+    text-align: left;
+    width: 100%;
+    min-height: 68px;
+  }
+
+  .choice-card:hover, .choice-card:focus {
+    border-color: var(--iftm-verde);
+    background-color: #f9fdf9;
+    transform: translateY(-1px);
+  }
+
+  .choice-card.selected {
+    border-color: var(--iftm-verde);
+    background-color: var(--iftm-verde-claro);
+  }
+
+  .choice-icon {
+    background-color: var(--iftm-verde-claro);
+    color: var(--iftm-verde);
+    border-radius: 12px;
+    width: 46px;
+    height: 46px;
+    min-width: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    font-weight: 700;
+  }
+
+  .choice-title {
+    font-weight: 700;
+    font-size: 1rem;
+    color: var(--texto-principal);
+    margin: 0;
+  }
+
+  .choice-desc {
+    font-size: 0.84rem;
+    color: var(--texto-secundario);
+    margin: 2px 0 0 0;
+  }
+
+  /* Formulários Mobile-First */
+  .form-section-card {
+    background: #ffffff;
+    border-radius: 14px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.05);
+    padding: 18px 16px;
+    margin-bottom: 16px;
+  }
+
+  .form-label {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--texto-principal);
+    margin-bottom: 4px;
+  }
+
+  .form-help {
+    font-size: 0.82rem;
+    color: var(--texto-secundario);
+    margin-bottom: 6px;
+    display: block;
+  }
+
+  .form-control, .form-select {
+    border: 2px solid #d1d5db;
+    border-radius: 10px;
+    font-size: 16px !important; /* evita zoom automático no iPhone */
+    min-height: 50px;
+    padding: 10px 14px;
+  }
+
+  .form-control:focus, .form-select:focus {
+    border-color: var(--iftm-verde);
+    box-shadow: 0 0 0 3px rgba(27, 94, 32, 0.16);
+  }
+
+  .form-control.is-invalid {
+    border-color: #dc3545;
+    background-image: none;
+  }
+
+  .form-control.is-valid {
+    border-color: #198754;
+    background-image: none;
+  }
+
+  /* Opções grandes de Radio/Check */
+  .radio-option-btn {
+    border: 2px solid #d1d5db;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    background: #fff;
+    min-height: 50px;
+    font-weight: 600;
+  }
+
+  .radio-option-btn input[type="radio"] {
+    width: 20px;
+    height: 20px;
+    accent-color: var(--iftm-verde);
+  }
+
+  .radio-option-btn:has(input:checked) {
+    border-color: var(--iftm-verde);
+    background-color: var(--iftm-verde-claro);
+    color: var(--iftm-verde-escuro);
+  }
+
+  /* Cards de Moradores (Anexo II) */
+  .morador-card {
+    background: #f9fafb;
+    border: 1.5px solid #d1d5db;
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 12px;
+    position: relative;
+  }
+
+  .renda-resumo-box {
+    background: var(--iftm-verde-claro);
+    border: 2px solid var(--iftm-verde);
+    border-radius: 12px;
+    padding: 14px;
+    margin-top: 14px;
+  }
+
+  .renda-resumo-box.alerta-teto {
+    background: #fef2f2;
+    border-color: #dc2626;
+  }
+
+  /* Barra Inferior Fixa (Polegar) */
+  .bottom-action-bar {
+    background: #ffffff;
+    border-top: 1px solid #e5e7eb;
+    box-shadow: 0 -3px 12px rgba(0,0,0,0.08);
+    bottom: 0;
+    left: 0;
+    padding: 12px 16px;
+    position: fixed;
+    right: 0;
+    z-index: 1030;
+  }
+
+  .bottom-action-inner {
+    max-width: 620px;
+    margin: 0 auto;
+    display: flex;
+    gap: 10px;
+  }
+
+  .btn-iftm {
+    background-color: var(--iftm-verde);
+    border: none;
+    border-radius: 12px;
+    color: #ffffff;
+    font-size: 1rem;
+    font-weight: 700;
+    min-height: 52px;
+    padding: 12px 18px;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .btn-iftm:hover:not(:disabled) {
+    background-color: var(--iftm-verde-escuro);
+    color: #ffffff;
+  }
+
+  .btn-iftm:disabled {
+    background-color: #9ca3af;
+    opacity: 0.75;
+    cursor: not-allowed;
+  }
+
+  .btn-voltar {
+    background-color: #f3f4f6;
+    border: 1.5px solid #d1d5db;
+    border-radius: 12px;
+    color: #374151;
+    font-weight: 700;
+    min-height: 52px;
+    padding: 12px 16px;
+  }
+
+  /* Overlay de Carregamento */
+  .loading-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(255,255,255,0.92);
+    z-index: 2000;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
+  }
+
+  .step-pill {
+    background: #e5e7eb;
+    border-radius: 20px;
+    height: 8px;
+    overflow: hidden;
+    margin-bottom: 14px;
+  }
+
+  .step-pill-bar {
+    background: var(--iftm-verde);
+    height: 100%;
+    transition: width 0.3s ease;
+  }
+</style>
